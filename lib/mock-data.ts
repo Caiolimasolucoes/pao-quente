@@ -37,21 +37,21 @@ export const unidadesPadaria: Unidade[] = [
 
 // ── DRE por Unidade (Jan–Jun 2026) ────────────────────────────
 export const dreMensalU1: DREMesUnidade[] = [
-  { mes: 'Jan', unidadeId: '1', faturamentoTotal: 17200, faturamentoReal: 16400, compraInsumos: 6600, folhaPagamento: 3800, impostos: 1030, despesasAdm: 520, manutencao: 150, investimento: 2000, proLabore: 1800, retiraSocio: 900, despesasTotal: 16800, lucro: -400 },
-  { mes: 'Fev', unidadeId: '1', faturamentoTotal: 18000, faturamentoReal: 17200, compraInsumos: 7000, folhaPagamento: 3800, impostos: 1080, despesasAdm: 560, manutencao: 250, investimento: 0, proLabore: 1800, retiraSocio: 900, despesasTotal: 15390, lucro: 1810 },
-  { mes: 'Mar', unidadeId: '1', faturamentoTotal: 18800, faturamentoReal: 18000, compraInsumos: 7200, folhaPagamento: 3950, impostos: 1130, despesasAdm: 600, manutencao: 300, investimento: 0, proLabore: 1800, retiraSocio: 900, despesasTotal: 15880, lucro: 2120 },
-  { mes: 'Abr', unidadeId: '1', faturamentoTotal: 18100, faturamentoReal: 17300, compraInsumos: 7000, folhaPagamento: 3950, impostos: 1080, despesasAdm: 550, manutencao: 200, investimento: 0, proLabore: 1800, retiraSocio: 900, despesasTotal: 15480, lucro: 1820 },
-  { mes: 'Mai', unidadeId: '1', faturamentoTotal: 19400, faturamentoReal: 18500, compraInsumos: 7400, folhaPagamento: 3950, impostos: 1160, despesasAdm: 580, manutencao: 280, investimento: 0, proLabore: 1800, retiraSocio: 900, despesasTotal: 16070, lucro: 2430 },
-  { mes: 'Jun', unidadeId: '1', faturamentoTotal: 19200, faturamentoReal: 18300, compraInsumos: 7500, folhaPagamento: 3950, impostos: 1150, despesasAdm: 600, manutencao: 320, investimento: 0, proLabore: 1800, retiraSocio: 900, despesasTotal: 16220, lucro: 2080 },
+  { mes: 'Jan', unidadeId: '1', faturamentoTotal: 17200, faturamentoReal: 16400, compraInsumos: 6600, folhaPagamento: 3800, impostos: 1030, despesasAdm: 520, manutencao: 150, investimento: 2000, proLabore: 1800, retiraSocio: 900, outros: 0, despesasTotal: 16800, lucro: -400 },
+  { mes: 'Fev', unidadeId: '1', faturamentoTotal: 18000, faturamentoReal: 17200, compraInsumos: 7000, folhaPagamento: 3800, impostos: 1080, despesasAdm: 560, manutencao: 250, investimento: 0, proLabore: 1800, retiraSocio: 900, outros: 0, despesasTotal: 15390, lucro: 1810 },
+  { mes: 'Mar', unidadeId: '1', faturamentoTotal: 18800, faturamentoReal: 18000, compraInsumos: 7200, folhaPagamento: 3950, impostos: 1130, despesasAdm: 600, manutencao: 300, investimento: 0, proLabore: 1800, retiraSocio: 900, outros: 0, despesasTotal: 15880, lucro: 2120 },
+  { mes: 'Abr', unidadeId: '1', faturamentoTotal: 18100, faturamentoReal: 17300, compraInsumos: 7000, folhaPagamento: 3950, impostos: 1080, despesasAdm: 550, manutencao: 200, investimento: 0, proLabore: 1800, retiraSocio: 900, outros: 0, despesasTotal: 15480, lucro: 1820 },
+  { mes: 'Mai', unidadeId: '1', faturamentoTotal: 19400, faturamentoReal: 18500, compraInsumos: 7400, folhaPagamento: 3950, impostos: 1160, despesasAdm: 580, manutencao: 280, investimento: 0, proLabore: 1800, retiraSocio: 900, outros: 0, despesasTotal: 16070, lucro: 2430 },
+  { mes: 'Jun', unidadeId: '1', faturamentoTotal: 19200, faturamentoReal: 18300, compraInsumos: 7500, folhaPagamento: 3950, impostos: 1150, despesasAdm: 600, manutencao: 320, investimento: 0, proLabore: 1800, retiraSocio: 900, outros: 0, despesasTotal: 16220, lucro: 2080 },
 ];
 
 export const dreMensalU2: DREMesUnidade[] = [
-  { mes: 'Jan', unidadeId: '2', faturamentoTotal: 12000, faturamentoReal: 11500, compraInsumos: 4800, folhaPagamento: 2400, impostos: 720, despesasAdm: 330, manutencao: 50, investimento: 0, proLabore: 1200, retiraSocio: 600, despesasTotal: 10100, lucro: 1400 },
-  { mes: 'Fev', unidadeId: '2', faturamentoTotal: 12400, faturamentoReal: 11900, compraInsumos: 4900, folhaPagamento: 2400, impostos: 740, despesasAdm: 360, manutencao: 100, investimento: 0, proLabore: 1200, retiraSocio: 600, despesasTotal: 10300, lucro: 1600 },
-  { mes: 'Mar', unidadeId: '2', faturamentoTotal: 13100, faturamentoReal: 12500, compraInsumos: 5200, folhaPagamento: 2550, impostos: 790, despesasAdm: 380, manutencao: 150, investimento: 0, proLabore: 1200, retiraSocio: 600, despesasTotal: 10870, lucro: 1630 },
-  { mes: 'Abr', unidadeId: '2', faturamentoTotal: 12800, faturamentoReal: 12300, compraInsumos: 5100, folhaPagamento: 2550, impostos: 770, despesasAdm: 350, manutencao: 100, investimento: 0, proLabore: 1200, retiraSocio: 600, despesasTotal: 10670, lucro: 1630 },
-  { mes: 'Mai', unidadeId: '2', faturamentoTotal: 13600, faturamentoReal: 13000, compraInsumos: 5300, folhaPagamento: 2550, impostos: 820, despesasAdm: 370, manutencao: 120, investimento: 0, proLabore: 1200, retiraSocio: 600, despesasTotal: 10960, lucro: 2040 },
-  { mes: 'Jun', unidadeId: '2', faturamentoTotal: 13500, faturamentoReal: 12800, compraInsumos: 5300, folhaPagamento: 2550, impostos: 800, despesasAdm: 380, manutencao: 130, investimento: 0, proLabore: 1200, retiraSocio: 600, despesasTotal: 10960, lucro: 1840 },
+  { mes: 'Jan', unidadeId: '2', faturamentoTotal: 12000, faturamentoReal: 11500, compraInsumos: 4800, folhaPagamento: 2400, impostos: 720, despesasAdm: 330, manutencao: 50, investimento: 0, proLabore: 1200, retiraSocio: 600, outros: 0, despesasTotal: 10100, lucro: 1400 },
+  { mes: 'Fev', unidadeId: '2', faturamentoTotal: 12400, faturamentoReal: 11900, compraInsumos: 4900, folhaPagamento: 2400, impostos: 740, despesasAdm: 360, manutencao: 100, investimento: 0, proLabore: 1200, retiraSocio: 600, outros: 0, despesasTotal: 10300, lucro: 1600 },
+  { mes: 'Mar', unidadeId: '2', faturamentoTotal: 13100, faturamentoReal: 12500, compraInsumos: 5200, folhaPagamento: 2550, impostos: 790, despesasAdm: 380, manutencao: 150, investimento: 0, proLabore: 1200, retiraSocio: 600, outros: 0, despesasTotal: 10870, lucro: 1630 },
+  { mes: 'Abr', unidadeId: '2', faturamentoTotal: 12800, faturamentoReal: 12300, compraInsumos: 5100, folhaPagamento: 2550, impostos: 770, despesasAdm: 350, manutencao: 100, investimento: 0, proLabore: 1200, retiraSocio: 600, outros: 0, despesasTotal: 10670, lucro: 1630 },
+  { mes: 'Mai', unidadeId: '2', faturamentoTotal: 13600, faturamentoReal: 13000, compraInsumos: 5300, folhaPagamento: 2550, impostos: 820, despesasAdm: 370, manutencao: 120, investimento: 0, proLabore: 1200, retiraSocio: 600, outros: 0, despesasTotal: 10960, lucro: 2040 },
+  { mes: 'Jun', unidadeId: '2', faturamentoTotal: 13500, faturamentoReal: 12800, compraInsumos: 5300, folhaPagamento: 2550, impostos: 800, despesasAdm: 380, manutencao: 130, investimento: 0, proLabore: 1200, retiraSocio: 600, outros: 0, despesasTotal: 10960, lucro: 1840 },
 ];
 
 // DRE consolidado (soma das duas unidades)
@@ -68,6 +68,7 @@ function somaDRE(a: DREMes, b: DREMes): DREMes {
     investimento: a.investimento + b.investimento,
     proLabore: a.proLabore + b.proLabore,
     retiraSocio: a.retiraSocio + b.retiraSocio,
+    outros: a.outros + b.outros,
     despesasTotal: a.despesasTotal + b.despesasTotal,
     lucro: a.lucro + b.lucro,
   };

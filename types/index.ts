@@ -10,6 +10,7 @@ export interface DREMes {
   investimento: number;
   proLabore: number;
   retiraSocio: number;
+  outros: number;
   despesasTotal: number;
   lucro: number;
 }

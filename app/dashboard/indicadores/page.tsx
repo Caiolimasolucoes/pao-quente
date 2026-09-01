@@ -35,6 +35,7 @@ const CAT_KEY: Record<string, string> = {
   'retira socio':       'retira_socio',
   'insumos':            'compra_insumos',
   'encargos':           'impostos',
+  'outros':             'outros',
 };
 const SUBCAT_KEY: Record<string, string> = {
   'folha de pagamento': 'folha_pagamento',
@@ -60,6 +61,7 @@ const dreLinhas: { key: DRENumKey; label: string; catNome?: string }[] = [
   { key: 'investimento',   label: 'Investimento',       catNome: 'Investimento' },
   { key: 'proLabore',      label: 'Pró Labore' },
   { key: 'retiraSocio',    label: 'Retira Sócio' },
+  { key: 'outros',         label: 'Outros' },
 ];
 
 function pct(v: number, ref: number) { return ref > 0 ? (v / ref) * 100 : 0; }
@@ -104,6 +106,7 @@ function mapDre(row: any): DREMes {
     investimento:     Number(row.investimento)      || 0,
     proLabore:        Number(row.pro_labore)        || 0,
     retiraSocio:      Number(row.retira_socio)      || 0,
+    outros:           Number(row.outros)            || 0,
     despesasTotal:    Number(row.despesas_total)    || 0,
     lucro:            Number(row.lucro)             || 0,
   };
@@ -112,7 +115,7 @@ function mapDre(row: any): DREMes {
 const EMPTY_DRE: DREMes = {
   mes: '—', faturamentoTotal: 0, faturamentoReal: 0, compraInsumos: 0,
   folhaPagamento: 0, impostos: 0, despesasAdm: 0, manutencao: 0,
-  investimento: 0, proLabore: 0, retiraSocio: 0, despesasTotal: 0, lucro: 0,
+  investimento: 0, proLabore: 0, retiraSocio: 0, outros: 0, despesasTotal: 0, lucro: 0,
 };
 
 function sumDBRows(rows: any[]) {
@@ -127,12 +130,13 @@ function sumDBRows(rows: any[]) {
     investimento:      a.investimento      + (Number(r.investimento)      || 0),
     pro_labore:        a.pro_labore        + (Number(r.pro_labore)        || 0),
     retira_socio:      a.retira_socio      + (Number(r.retira_socio)      || 0),
+    outros:            a.outros            + (Number(r.outros)            || 0),
     despesas_total:    a.despesas_total    + (Number(r.despesas_total)    || 0),
     lucro:             a.lucro             + (Number(r.lucro)             || 0),
   }), {
     faturamento_total: 0, faturamento_real: 0, compra_insumos: 0, folha_pagamento: 0,
     impostos: 0, despesas_adm: 0, manutencao: 0, investimento: 0,
-    pro_labore: 0, retira_socio: 0, despesas_total: 0, lucro: 0,
+    pro_labore: 0, retira_socio: 0, outros: 0, despesas_total: 0, lucro: 0,
   });
 }
 
@@ -178,14 +182,14 @@ export default function IndicadoresPage() {
       unidade_id: string; ano: number; mes: number;
       faturamento_total: number; faturamento_real: number; compra_insumos: number;
       folha_pagamento: number; impostos: number; despesas_adm: number; manutencao: number;
-      investimento: number; pro_labore: number; retira_socio: number;
+      investimento: number; pro_labore: number; retira_socio: number; outros: number;
       despesas_total: number; lucro: number;
     };
     const blank = (uid: string, ano: number, mes: number): DBRow => ({
       unidade_id: uid, ano, mes,
       faturamento_total: 0, faturamento_real: 0, compra_insumos: 0, folha_pagamento: 0,
       impostos: 0, despesas_adm: 0, manutencao: 0, investimento: 0,
-      pro_labore: 0, retira_socio: 0, despesas_total: 0, lucro: 0,
+      pro_labore: 0, retira_socio: 0, outros: 0, despesas_total: 0, lucro: 0,
     });
     const map: Record<string, DBRow> = {};
     const getRow = (uid: string, ano: number, mes: number) => {
@@ -211,7 +215,7 @@ export default function IndicadoresPage() {
     }
     for (const r of Object.values(map)) {
       r.despesas_total = r.compra_insumos + r.folha_pagamento + r.impostos +
-        r.despesas_adm + r.manutencao + r.investimento + r.pro_labore + r.retira_socio;
+        r.despesas_adm + r.manutencao + r.investimento + r.pro_labore + r.retira_socio + r.outros;
       r.lucro = r.faturamento_total - r.despesas_total;
     }
     return Object.values(map).sort((a, b) => a.ano !== b.ano ? a.ano - b.ano : a.mes - b.mes);
