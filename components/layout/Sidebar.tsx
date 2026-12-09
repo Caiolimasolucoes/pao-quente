@@ -5,7 +5,7 @@ import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   LayoutDashboard, TrendingUp, BarChart3, ShoppingCart, FileText,
-  Lightbulb, FolderOpen, Users, RotateCcw, LogOut, X,
+  Lightbulb, FolderOpen, Users, RotateCcw, LogOut, X, Camera,
 } from 'lucide-react';
 import { usePermissoes } from '@/contexts/PermissoesContext';
 import { useSidebar } from '@/contexts/SidebarContext';
@@ -17,8 +17,9 @@ export const navItems = [
   { href: '/dashboard/indicadores', label: 'Indicadores',           icon: BarChart3 },
   { href: '/dashboard/compras',     label: 'Gestão de Compras',     icon: ShoppingCart },
   { href: '/dashboard/boletos',     label: 'Gestão de Boletos',     icon: FileText },
-  { href: '/dashboard/insights',    label: 'Insights Financeiros',  icon: Lightbulb },
-  { href: '/dashboard/cadastros',   label: 'Cadastros',             icon: FolderOpen },
+  { href: '/dashboard/insights',          label: 'Insights Financeiros',  icon: Lightbulb },
+  { href: '/dashboard/lancamento-fotos', label: 'Lançamento por Foto',   icon: Camera },
+  { href: '/dashboard/cadastros',        label: 'Cadastros',             icon: FolderOpen },
   { href: '/dashboard/usuarios',    label: 'Usuários e Permissões', icon: Users },
 ];
 

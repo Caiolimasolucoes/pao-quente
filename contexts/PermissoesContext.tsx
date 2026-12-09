@@ -9,6 +9,7 @@ export const TODAS_ABAS = [
   '/dashboard/compras',
   '/dashboard/boletos',
   '/dashboard/insights',
+  '/dashboard/lancamento-fotos',
   '/dashboard/cadastros',
   '/dashboard/usuarios',
 ];
@@ -16,7 +17,7 @@ export const TODAS_ABAS = [
 export const ABAS_POR_PERFIL: Record<string, string[]> = {
   'Administrador':      TODAS_ABAS,
   'Gestor Financeiro':  TODAS_ABAS.filter(a => a !== '/dashboard/usuarios'),
-  'Operacional':        ['/dashboard', '/dashboard/faturamento', '/dashboard/compras', '/dashboard/cadastros'],
+  'Operacional':        ['/dashboard', '/dashboard/faturamento', '/dashboard/compras', '/dashboard/lancamento-fotos', '/dashboard/cadastros'],
   'Visualizador':       TODAS_ABAS.filter(a => !['/dashboard/usuarios', '/dashboard/cadastros'].includes(a)),
 };
 

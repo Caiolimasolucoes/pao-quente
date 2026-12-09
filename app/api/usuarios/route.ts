@@ -1,9 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createClient } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 
 const emailNormalizado = (e: string) => e.trim().toLowerCase();
 
+// Login sem linha em `perfis` é tratado como administrador pelo PermissoesContext.
+async function exigirAdmin(): Promise<NextResponse | null> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 });
+
+  const { data: perfil } = await supabaseAdmin
+    .from('perfis')
+    .select('perfil, ativo')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (perfil && (perfil.perfil !== 'Administrador' || perfil.ativo === false)) {
+    return NextResponse.json({ error: 'Acesso restrito a administradores.' }, { status: 403 });
+  }
+  return null;
+}
+
 export async function GET() {
+  const negado = await exigirAdmin();
+  if (negado) return negado;
+
   const [{ data: perfis, error }, { data: authList }] = await Promise.all([
     supabaseAdmin.from('perfis').select('*').order('nome'),
     supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
@@ -30,6 +52,9 @@ function isEmailDuplicado(msg: string) {
 }
 
 export async function POST(req: NextRequest) {
+  const negado = await exigirAdmin();
+  if (negado) return negado;
+
   const body = await req.json();
   const { nome, email, senha, perfil, ativo, unidade_restrita,
           ver_historico_faturamento, ver_indicadores_sensiveis,
@@ -102,6 +127,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
+  const negado = await exigirAdmin();
+  if (negado) return negado;
+
   const body = await req.json();
   const { id, nome, email, perfil, ativo, unidade_restrita,
           ver_historico_faturamento, ver_indicadores_sensiveis,
@@ -135,6 +163,9 @@ export async function PUT(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const negado = await exigirAdmin();
+  if (negado) return negado;
+
   const { id } = await req.json();
   if (!id) return NextResponse.json({ error: 'ID obrigatório.' }, { status: 400 });
 
