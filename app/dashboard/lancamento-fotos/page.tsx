@@ -56,7 +56,46 @@ type ProcessedResult = (FaturamentoResult | DespesaResult) & {
   erro?: string;
   incluir: boolean;
   salvo?: boolean;
+  custoUsd?: number;
 };
+
+interface ConsumoMes {
+  fotos: { n: number; custo: number };
+  insights: { n: number; custo: number };
+}
+
+const CHAVE_COTACAO = 'pq_cotacao_usd';
+const COTACAO_PADRAO = 5.5;
+
+async function buscarConsumo(): Promise<{ consumo: ConsumoMes | null; cotacaoSalva: number | null }> {
+  let cotacaoSalva: number | null = null;
+  try {
+    const salva = Number(localStorage.getItem(CHAVE_COTACAO));
+    if (salva > 0) cotacaoSalva = salva;
+  } catch { /* localStorage indisponível */ }
+
+  const agora = new Date();
+  const inicioMes = new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString();
+  const { data, error } = await createClient()
+    .from('uso_ia')
+    .select('rota, custo_usd')
+    .gte('criado_em', inicioMes);
+  if (error) return { consumo: null, cotacaoSalva };
+
+  const consumo: ConsumoMes = { fotos: { n: 0, custo: 0 }, insights: { n: 0, custo: 0 } };
+  for (const row of data ?? []) {
+    const alvo = row.rota === 'gerar-insights' ? consumo.insights : consumo.fotos;
+    alvo.n++;
+    alvo.custo += Number(row.custo_usd);
+  }
+  return { consumo, cotacaoSalva };
+}
+
+function formatUsd(v: number) {
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: v < 1 ? 4 : 2,
+  }).format(v);
+}
 
 interface RespostaDespesa {
   data?: string;
@@ -245,7 +284,29 @@ export default function LancamentoFotosPage() {
   const [progresso, setProgresso] = useState({ atual: 0, total: 0 });
   const [erroGeral, setErroGeral] = useState('');
   const [resumoFinal, setResumoFinal] = useState({ faturamento: 0, compras: 0, boletos: 0 });
+  const [consumo, setConsumo] = useState<ConsumoMes | null>(null);
+  const [consumoIndisponivel, setConsumoIndisponivel] = useState(false);
+  const [cotacao, setCotacao] = useState(COTACAO_PADRAO);
   const cameraRef = useRef<HTMLInputElement>(null);
+
+  function aplicarConsumo(r: Awaited<ReturnType<typeof buscarConsumo>>) {
+    if (r.cotacaoSalva) setCotacao(r.cotacaoSalva);
+    setConsumoIndisponivel(r.consumo === null);
+    setConsumo(r.consumo);
+  }
+
+  function carregarConsumo() {
+    buscarConsumo().then(aplicarConsumo);
+  }
+
+  useEffect(() => {
+    buscarConsumo().then(aplicarConsumo);
+  }, []);
+
+  function alterarCotacao(valor: number) {
+    setCotacao(valor);
+    try { localStorage.setItem(CHAVE_COTACAO, String(valor)); } catch { /* ignora */ }
+  }
 
   useEffect(() => {
     createClient()
@@ -340,17 +401,18 @@ export default function LancamentoFotosPage() {
           body: JSON.stringify({ image: foto.base64, tipo: foto.tipo }),
         });
         const data = await res.json().catch(() => ({ error: `Erro ${res.status} no servidor` }));
+        const custoUsd: number | undefined = data._uso?.custo_usd;
         if (data.error) {
-          results.push({ tipo: tipoResultado, fotoId: foto.id, erro: data.error, incluir: false } as ProcessedResult);
+          results.push({ tipo: tipoResultado, fotoId: foto.id, erro: data.error, incluir: false, custoUsd } as ProcessedResult);
         } else if (tipoResultado === 'faturamento') {
           const meios: Record<string, number> = {};
           for (const k of MEIOS_PADRAO) meios[k] = arred(Number(data.meios?.[k]) || 0);
           results.push({
             tipo: 'faturamento', data: data.data ?? '', valor: Number(data.valor) || 0, meios,
-            observacoes: data.observacoes ?? '', fotoId: foto.id, incluir: true,
+            observacoes: data.observacoes ?? '', fotoId: foto.id, incluir: true, custoUsd,
           });
         } else {
-          results.push({ tipo: 'despesa', ...normalizarDespesa(data), fotoId: foto.id, incluir: true });
+          results.push({ tipo: 'despesa', ...normalizarDespesa(data), fotoId: foto.id, incluir: true, custoUsd });
         }
       } catch (err) {
         results.push({ tipo: tipoResultado, fotoId: foto.id, erro: mensagemErro(err), incluir: false } as ProcessedResult);
@@ -361,6 +423,7 @@ export default function LancamentoFotosPage() {
     setAvisos(novosAvisos);
     setResultados(results.map(r => novosAvisos[r.fotoId]?.duplicado ? { ...r, incluir: false } : r));
     setEtapa('revisao');
+    carregarConsumo();
   }
 
   function atualizar(idx: number, patch: Partial<FaturamentoResult> | Partial<DespesaResult> | { incluir: boolean }) {
@@ -646,6 +709,11 @@ export default function LancamentoFotosPage() {
                           <span className="text-xs font-semibold text-red-700 bg-red-100 px-2 py-0.5 rounded">DESPESA</span>
                         )}
                         {r.erro && <span className="text-xs text-red-500">{r.erro}</span>}
+                        {r.custoUsd !== undefined && (
+                          <span className="text-[11px] text-gray-400 w-full">
+                            Leitura IA: {formatUsd(r.custoUsd)} (≈ {formatCurrency(r.custoUsd * cotacao)})
+                          </span>
+                        )}
                       </div>
                       {r.salvo ? (
                         <span className="flex items-center gap-1 text-xs font-semibold text-green-700">
@@ -725,9 +793,73 @@ export default function LancamentoFotosPage() {
               </button>
             </div>
           )}
+
+          <PainelConsumo
+            consumo={consumo}
+            indisponivel={consumoIndisponivel}
+            cotacao={cotacao}
+            onCotacao={alterarCotacao}
+          />
         </div>
       </div>
     </>
+  );
+}
+
+function PainelConsumo({ consumo, indisponivel, cotacao, onCotacao }: {
+  consumo: ConsumoMes | null;
+  indisponivel: boolean;
+  cotacao: number;
+  onCotacao: (v: number) => void;
+}) {
+  const mes = new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const total = consumo ? consumo.fotos.custo + consumo.insights.custo : 0;
+  const mediaFoto = consumo && consumo.fotos.n > 0 ? consumo.fotos.custo / consumo.fotos.n : 0;
+  const linha = (rotulo: string, valor: React.ReactNode) => (
+    <div className="flex items-center justify-between gap-3 text-sm">
+      <span className="text-gray-500">{rotulo}</span>
+      <span className="font-semibold text-gray-800 text-right">{valor}</span>
+    </div>
+  );
+  const usdBrl = (v: number) => `${formatUsd(v)} (≈ ${formatCurrency(v * cotacao)})`;
+
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 px-4 py-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-gray-900">Consumo de IA — {mes}</h3>
+        <span className="text-[11px] text-gray-400">Claude Sonnet 4.6</span>
+      </div>
+
+      {indisponivel ? (
+        <p className="text-xs text-gray-500">
+          Registro de consumo ainda não ativado. Rode o arquivo <code>supabase/patch_uso_ia.sql</code> no SQL Editor do Supabase.
+        </p>
+      ) : !consumo ? (
+        <p className="text-xs text-gray-400">Carregando…</p>
+      ) : (
+        <>
+          {linha(`Leituras de foto (${consumo.fotos.n})`, usdBrl(consumo.fotos.custo))}
+          {consumo.fotos.n > 0 && linha('Média por foto', usdBrl(mediaFoto))}
+          {consumo.insights.n > 0 && linha(`Insights Financeiros (${consumo.insights.n})`, usdBrl(consumo.insights.custo))}
+          <div className="border-t border-gray-100 pt-2">
+            {linha('Total do mês', usdBrl(total))}
+          </div>
+        </>
+      )}
+
+      <label className="flex items-center justify-end gap-2 text-[11px] text-gray-400">
+        Cotação do dólar (R$)
+        <input
+          type="number"
+          inputMode="decimal"
+          step="0.01"
+          min="0"
+          value={cotacao}
+          onChange={e => onCotacao(parseFloat(e.target.value) || 0)}
+          className="w-16 border border-gray-200 rounded px-1.5 py-0.5 text-xs text-gray-700 text-right"
+        />
+      </label>
+    </div>
   );
 }
 

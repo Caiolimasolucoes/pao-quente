@@ -1,9 +1,12 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
 import { createClient } from '@/lib/supabase/server';
+import { registrarUsoIA } from '@/lib/uso-ia';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
+
+const MODELO = 'claude-sonnet-4-6';
 
 const CATEGORIAS_COMPRA = 'Mercearia, Laticínios, Carnes, Bebidas, Confeitaria, Embalagens, Ovos / Aves, Biscoitos, Produção';
 
@@ -102,7 +105,7 @@ export async function POST(request: NextRequest) {
     const client = new Anthropic({ apiKey });
 
     const response = await client.messages.create({
-      model: 'claude-sonnet-4-6',
+      model: MODELO,
       max_tokens: 4096,
       system: montarPrompt(categoriasBoleto.length ? categoriasBoleto : CATEGORIAS_BOLETO_FALLBACK, hoje),
       messages: [
@@ -116,26 +119,44 @@ export async function POST(request: NextRequest) {
       ],
     });
 
-    if (response.stop_reason === 'max_tokens') {
-      return NextResponse.json({ error: 'A nota tem itens demais para ler de uma vez. Tente fotografar em partes.' }, { status: 500 });
-    }
-
     const text = response.content
       .filter((b): b is Anthropic.TextBlock => b.type === 'text')
       .map(b => b.text)
       .join('');
 
-    const inicio = text.indexOf('{');
-    const fim = text.lastIndexOf('}');
-    try {
-      if (inicio < 0 || fim < inicio) throw new Error('sem JSON');
-      return NextResponse.json(JSON.parse(text.slice(inicio, fim + 1)));
-    } catch {
-      return NextResponse.json(
-        { error: 'Não foi possível interpretar a resposta da IA', raw: text },
-        { status: 500 },
-      );
+    let dados: Record<string, unknown> | null = null;
+    if (response.stop_reason !== 'max_tokens') {
+      const inicio = text.indexOf('{');
+      const fim = text.lastIndexOf('}');
+      try {
+        if (inicio >= 0 && fim > inicio) dados = JSON.parse(text.slice(inicio, fim + 1));
+      } catch {
+        dados = null;
+      }
     }
+
+    const custo_usd = await registrarUsoIA({
+      rota: 'processar-foto',
+      tipo,
+      modelo: MODELO,
+      usage: response.usage,
+      sucesso: dados !== null,
+      userId: user.id,
+    });
+    const _uso = {
+      modelo: MODELO,
+      input_tokens: response.usage.input_tokens,
+      output_tokens: response.usage.output_tokens,
+      custo_usd,
+    };
+
+    if (response.stop_reason === 'max_tokens') {
+      return NextResponse.json({ error: 'A nota tem itens demais para ler de uma vez. Tente fotografar em partes.', _uso }, { status: 500 });
+    }
+    if (!dados) {
+      return NextResponse.json({ error: 'Não foi possível interpretar a resposta da IA', raw: text, _uso }, { status: 500 });
+    }
+    return NextResponse.json({ ...dados, _uso });
   } catch (err) {
     console.error('[api/processar-foto]', err);
     return NextResponse.json(

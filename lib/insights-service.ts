@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import Anthropic from '@anthropic-ai/sdk';
 import type { Insight } from '@/types';
+import { registrarUsoIA } from '@/lib/uso-ia';
 import {
   dreAtual, dreAtualU1, dreAtualU2,
   dreMensal,
@@ -139,8 +140,9 @@ Retorne SOMENTE um JSON válido (sem markdown, sem texto fora do JSON):
 
 Gere entre 5 e 8 insights. Priorize os mais críticos. Use apenas números dos dados fornecidos.`;
 
+  const modelo = 'claude-sonnet-4-6';
   const msg  = await client.messages.create({
-    model:      'claude-sonnet-4-6',
+    model:      modelo,
     max_tokens: 2048,
     messages:   [{ role: 'user', content: prompt }],
   });
@@ -149,9 +151,12 @@ Gere entre 5 e 8 insights. Priorize os mais críticos. Use apenas números dos d
   const cleaned = raw.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '');
 
   try {
-    return JSON.parse(cleaned) as Pick<InsightsCache, 'insights' | 'analise'>;
+    const resultado = JSON.parse(cleaned) as Pick<InsightsCache, 'insights' | 'analise'>;
+    await registrarUsoIA({ rota: 'gerar-insights', modelo, usage: msg.usage, sucesso: true });
+    return resultado;
   } catch {
     console.error('[insights-service] Falha ao parsear resposta do Claude');
+    await registrarUsoIA({ rota: 'gerar-insights', modelo, usage: msg.usage, sucesso: false });
     return { insights: [], analise: cleaned };
   }
 }
