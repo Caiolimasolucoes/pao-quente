@@ -24,6 +24,91 @@ const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov'
 const CATEGORIAS_COMPRA_FALLBACK = ['Mercearia','Laticínios','Carnes','Bebidas','Confeitaria','Embalagens','Ovos / Aves','Biscoitos'];
 const UNIDADES_MEDIDA   = ['KG','L','UN','DZ','CX','PC','MACO'];
 
+function arred(n: number) {
+  return Math.round(n * 100) / 100;
+}
+
+// Aceita "2,5", "1.234,56", "12.5" e "R$ 3,90". Vazio → null; inválido → NaN.
+function lerNumero(texto: string): number | null {
+  const t = texto.replace(/R\$|\s/g, '');
+  if (!t) return null;
+  const normal = t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t;
+  const n = Number(normal);
+  return Number.isFinite(n) && n >= 0 ? n : NaN;
+}
+
+function mostrarNumero(v: number | string | null | undefined, casas: number) {
+  if (v == null || v === '') return '';
+  return Number(v).toLocaleString('pt-BR', {
+    minimumFractionDigits: casas === 2 ? 2 : 0,
+    maximumFractionDigits: casas,
+  });
+}
+
+// O Resumo/DRE soma os boletos, então a diferença do total precisa ir para o boleto da mesma nota.
+async function ajustarBoletoVinculado(compra: { unidade_id: string; fornecedor: string; data: string }, diferenca: number): Promise<{ tipo: 'ok' | 'info' | 'erro'; texto: string } | null> {
+  if (Math.abs(diferenca) < 0.005) return null;
+  const supabase = createClient();
+  const { data } = await supabase
+    .from('boletos')
+    .select('id, valor, valor_pago, status')
+    .eq('unidade_id', compra.unidade_id)
+    .eq('fornecedor', compra.fornecedor)
+    .eq('vencimento', compra.data)
+    .eq('vinculado_compra', true);
+
+  if (!data || data.length !== 1) {
+    return {
+      tipo: 'info',
+      texto: `Compra salva. Não achei um boleto vinculado a esta nota de ${compra.fornecedor}: se ela tem boleto, ajuste o valor em Gestão de Boletos (o Resumo usa os boletos).`,
+    };
+  }
+
+  const boleto = data[0];
+  const novoValor = arred(Number(boleto.valor) + diferenca);
+  const patch: Record<string, number> = { valor: novoValor };
+  if (boleto.status === 'pago' && boleto.valor_pago != null && Math.abs(Number(boleto.valor_pago) - Number(boleto.valor)) < 0.005) {
+    patch.valor_pago = novoValor;
+  }
+  const { error } = await supabase.from('boletos').update(patch).eq('id', boleto.id);
+  if (error) return { tipo: 'erro', texto: `Compra salva, mas não consegui ajustar o boleto: ${error.message}` };
+  return { tipo: 'ok', texto: `Salvo. Boleto de ${compra.fornecedor} ajustado para ${formatCurrency(novoValor)}.` };
+}
+
+function CampoNumeroInline({ valor, casas, onSalvar, rotulo }: {
+  valor: number | string | null | undefined;
+  casas: number;
+  onSalvar: (novo: number | null) => void;
+  rotulo: string;
+}) {
+  const original = mostrarNumero(valor, casas);
+  return (
+    <input
+      key={original}
+      type="text"
+      inputMode="decimal"
+      aria-label={rotulo}
+      title="Toque para editar"
+      defaultValue={original}
+      placeholder="—"
+      onFocus={e => e.currentTarget.select()}
+      onKeyDown={e => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') { e.currentTarget.value = original; e.currentTarget.blur(); }
+      }}
+      onBlur={e => {
+        const novo = lerNumero(e.currentTarget.value);
+        if (Number.isNaN(novo)) { e.currentTarget.value = original; return; }
+        const atual = valor == null || valor === '' ? null : Number(valor);
+        if (novo === atual) return;
+        e.currentTarget.value = mostrarNumero(novo, casas);
+        onSalvar(novo);
+      }}
+      className="w-20 text-right tabular-nums text-gray-700 bg-transparent border-0 border-b border-dashed border-gray-300 hover:border-amber-500 focus:border-solid focus:border-amber-500 focus:bg-amber-50 rounded-sm px-1 py-0.5 focus:outline-none"
+    />
+  );
+}
+
 type ResultItem =
   | { tipo: 'combo';      prodNome: string; fornNome: string; cat: string; un: string }
   | { tipo: 'fornecedor'; fornNome: string; cat: string };
@@ -243,6 +328,11 @@ export default function ComprasPage() {
   const [erroEdit, setErroEdit]             = useState('');
   const [expOpen, setExpOpen]               = useState(false);
   const [expUnit, setExpUnit]               = useState('todas');
+  const [salvandoId, setSalvandoId]         = useState<string | null>(null);
+  const [aviso, setAviso]                   = useState<{ tipo: 'ok' | 'info' | 'erro'; texto: string } | null>(null);
+  const listaRef                            = useRef<typeof listaCompras>([]);
+  const filaRef                             = useRef<Promise<void>>(Promise.resolve());
+  const avisoTimerRef                       = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { filtroUnidade, unidades }       = useUnit();
   const { mesInicio, mesFim, ano }        = useDateRange();
   const { verHistoricoFaturamento }       = usePermissoes();
@@ -274,6 +364,41 @@ export default function ComprasPage() {
   }
 
   useEffect(() => { carregarDados(); }, []);
+  useEffect(() => { listaRef.current = listaCompras; }, [listaCompras]);
+
+  function mostrarAviso(novo: { tipo: 'ok' | 'info' | 'erro'; texto: string }) {
+    setAviso(novo);
+    if (avisoTimerRef.current) clearTimeout(avisoTimerRef.current);
+    avisoTimerRef.current = setTimeout(() => setAviso(null), novo.tipo === 'ok' ? 4000 : 10000);
+  }
+
+  // Salvamentos em fila: duas edições seguidas na mesma linha usam sempre o valor mais recente.
+  function salvarInline(id: string, campo: 'quantidade' | 'valor_unitario', valor: number | null) {
+    filaRef.current = filaRef.current.then(async () => {
+      const c = listaRef.current.find(x => x.id === id);
+      if (!c) return;
+      const qtd = campo === 'quantidade' ? valor : (c.quantidade != null ? Number(c.quantidade) : null);
+      const unit = campo === 'valor_unitario' ? valor : (c.valor_unitario != null ? Number(c.valor_unitario) : null);
+      const totalAntigo = Number(c.valor_total);
+      const novoTotal = qtd && unit ? arred(qtd * unit) : totalAntigo;
+      const patch = { quantidade: qtd, valor_unitario: unit, valor_total: novoTotal };
+
+      listaRef.current = listaRef.current.map(x => x.id === id ? { ...x, ...patch } : x);
+      setListaCompras(listaRef.current);
+      setSalvandoId(id);
+
+      const { error } = await createClient().from('compras').update(patch).eq('id', id);
+      if (error) {
+        listaRef.current = listaRef.current.map(x => x.id === id ? c : x);
+        setListaCompras(listaRef.current);
+        mostrarAviso({ tipo: 'erro', texto: `Não consegui salvar ${c.produto}: ${error.message}` });
+      } else {
+        const ajuste = await ajustarBoletoVinculado(c, novoTotal - totalAntigo);
+        mostrarAviso(ajuste ?? { tipo: 'ok', texto: `${c.produto} atualizado.` });
+      }
+      setSalvandoId(null);
+    });
+  }
 
   function handleExportCompras() {
     const unidNome = (uid: string) => unidades.find(u => u.id === uid)?.nome ?? uid;
@@ -405,6 +530,8 @@ export default function ComprasPage() {
       valor_total: parseFloat(valorTotal),
     }).eq('id', editandoCompra.id);
     if (error) { setErroEdit('Erro ao salvar: ' + error.message); setSalvandoEdit(false); return; }
+    const ajuste = await ajustarBoletoVinculado(editandoCompra, parseFloat(valorTotal) - Number(editandoCompra.valor_total));
+    if (ajuste) mostrarAviso(ajuste);
     await carregarDados();
     setSalvandoEdit(false);
     setEditandoCompra(null);
@@ -457,6 +584,27 @@ export default function ComprasPage() {
             </button>
           </div>
 
+          {aviso && (
+            <div
+              role="status"
+              className={`mx-5 mt-4 rounded-lg px-3 py-2 text-sm flex items-start justify-between gap-3 ${
+                aviso.tipo === 'erro' ? 'bg-red-50 text-red-700 border border-red-200'
+                  : aviso.tipo === 'info' ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                  : 'bg-green-50 text-green-700 border border-green-200'
+              }`}
+            >
+              <span>{aviso.texto}</span>
+              <button onClick={() => setAviso(null)} aria-label="Fechar aviso" className="opacity-60 hover:opacity-100">
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          {!carregando && lista.length > 0 && (
+            <p className="px-5 pt-3 text-xs text-gray-400">
+              Toque na quantidade ou no valor unitário para corrigir. O total é recalculado na hora.
+            </p>
+          )}
+
           {carregando ? (
             <div className="py-16 text-center text-gray-400 text-sm">Carregando…</div>
           ) : (
@@ -488,9 +636,31 @@ export default function ComprasPage() {
                           );
                         })()}
                       </td>
-                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{c.quantidade} {c.unidade}</td>
-                      <td className="px-4 py-3 text-gray-600 text-right tabular-nums">{c.valor_unitario ? formatCurrency(c.valor_unitario) : '—'}</td>
-                      <td className="px-4 py-3 font-semibold text-gray-900 text-right tabular-nums">{formatCurrency(c.valor_total)}</td>
+                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1">
+                          <CampoNumeroInline
+                            valor={c.quantidade}
+                            casas={3}
+                            rotulo={`Quantidade de ${c.produto}`}
+                            onSalvar={v => salvarInline(c.id, 'quantidade', v)}
+                          />
+                          <span className="text-xs text-gray-400">{c.unidade}</span>
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-gray-600 text-right whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1">
+                          <span className="text-xs text-gray-400">R$</span>
+                          <CampoNumeroInline
+                            valor={c.valor_unitario}
+                            casas={2}
+                            rotulo={`Valor unitário de ${c.produto}`}
+                            onSalvar={v => salvarInline(c.id, 'valor_unitario', v)}
+                          />
+                        </span>
+                      </td>
+                      <td className={`px-4 py-3 font-semibold text-right tabular-nums whitespace-nowrap ${salvandoId === c.id ? 'text-amber-600' : 'text-gray-900'}`}>
+                        {formatCurrency(c.valor_total)}
+                      </td>
                       <td className="px-3 py-3">
                         <button onClick={() => handleOpenEditCompra(c)}
                           className="p-1.5 text-gray-300 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors" title="Editar">

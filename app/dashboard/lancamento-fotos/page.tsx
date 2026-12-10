@@ -925,6 +925,19 @@ function FaturamentoReview({ data, onChange }: { data: FaturamentoResult; onChan
   );
 }
 
+// Recalcula o item (qtd × unitário) e o total da despesa (soma dos itens), para o boleto bater com as compras.
+function atualizarItem(data: DespesaResult, idx: number, patch: Partial<DespesaItem>): Partial<DespesaResult> {
+  const itens = data.itens.map((item, i) => {
+    if (i !== idx) return item;
+    const novo = { ...item, ...patch };
+    const qtd = Number(novo.quantidade);
+    const unit = Number(novo.valor_unitario);
+    if (qtd > 0 && unit > 0) novo.valor_total = arred(qtd * unit);
+    return novo;
+  });
+  return { itens, valor_total: arred(itens.reduce((s, it) => s + Number(it.valor_total || 0), 0)) };
+}
+
 function DespesaReview({ data, categorias, onChange }: {
   data: DespesaResult;
   categorias: CategoriaBoleto[];
@@ -973,18 +986,42 @@ function DespesaReview({ data, categorias, onChange }: {
       {ehInsumo && data.itens.length > 0 && (
         <div>
           <label className={rotuloClasse}>Itens (vão para Gestão de Compras)</label>
-          <div className="mt-1 space-y-1.5">
+          <p className="text-[11px] text-gray-400 mt-0.5">Corrija a quantidade ou o valor unitário se a nota estiver confusa. O total é refeito sozinho.</p>
+          <div className="mt-1.5 space-y-1.5">
             {data.itens.map((item, i) => (
-              <div key={i} className="flex items-center gap-2 bg-gray-50 rounded-lg px-3 py-2">
-                <div className="flex-1 min-w-0">
+              <div key={i} className="bg-gray-50 rounded-lg px-3 py-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
                   <p className="text-sm font-medium text-gray-800 truncate">{item.produto}</p>
-                  <p className="text-[11px] text-gray-500">
-                    {item.quantidade != null && `${item.quantidade} ${item.unidade}`}
-                    {item.valor_unitario != null && ` × ${formatCurrency(item.valor_unitario)}`}
-                    {' · '}{item.categoria}
-                  </p>
+                  <span className="text-sm font-semibold text-red-700 flex-shrink-0">{formatCurrency(item.valor_total)}</span>
                 </div>
-                <span className="text-sm font-semibold text-red-700 flex-shrink-0">{formatCurrency(item.valor_total)}</span>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500">
+                  <label className="flex items-center gap-1">
+                    Qtd
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      min="0"
+                      value={item.quantidade ?? ''}
+                      onChange={e => onChange(atualizarItem(data, i, { quantidade: e.target.value === '' ? null : parseFloat(e.target.value) }))}
+                      className="w-16 border border-gray-200 rounded px-1.5 py-1 text-xs text-gray-800 text-right bg-white"
+                    />
+                    {item.unidade}
+                  </label>
+                  <label className="flex items-center gap-1">
+                    × R$
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="0.01"
+                      min="0"
+                      value={item.valor_unitario ?? ''}
+                      onChange={e => onChange(atualizarItem(data, i, { valor_unitario: e.target.value === '' ? null : parseFloat(e.target.value) }))}
+                      className="w-20 border border-gray-200 rounded px-1.5 py-1 text-xs text-gray-800 text-right bg-white"
+                    />
+                  </label>
+                  <span>· {item.categoria}</span>
+                </div>
               </div>
             ))}
           </div>
