@@ -5,7 +5,7 @@ import Header from '@/components/layout/Header';
 import KpiCard from '@/components/ui/KpiCard';
 import RevenueLineChart from '@/components/charts/RevenueLineChart';
 import ExpensePieChart from '@/components/charts/ExpensePieChart';
-import { insights } from '@/lib/mock-data';
+import { proximaAnalise } from '@/lib/insights-datas';
 import { formatCurrency, calcVariation, formatPercent, calcPercent } from '@/lib/utils';
 import { useUnit } from '@/contexts/UnitContext';
 import { useMetas } from '@/contexts/MetasContext';
@@ -13,7 +13,7 @@ import { useDateRange } from '@/contexts/DateRangeContext';
 import { DollarSign, ShoppingBag, TrendingUp, AlertTriangle, CheckCircle, Info, Building2, Target } from 'lucide-react';
 import { MetaGauge } from '@/components/ui/MetaGauge';
 import { createClient } from '@/lib/supabase/client';
-import type { DREMes } from '@/types';
+import type { DREMes, Insight } from '@/types';
 
 const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 const CORES_UNIDADE = ['#D97706', '#3B82F6', '#10B981', '#8B5CF6', '#EF4444'];
@@ -99,6 +99,20 @@ export default function DashboardPage() {
 
   const [fatDiarioDB, setFatDiarioDB] = useState<any[]>([]);
   const [boletosDB, setBoletosDB]     = useState<any[]>([]);
+  const [destaquesIA, setDestaquesIA] = useState<{ titulo: string; insights: Insight[] } | null>(null);
+
+  // Última análise automática (dias 1 e 15) — só leitura, sem custo de IA
+  useEffect(() => {
+    createClient()
+      .from('insights_ia')
+      .select('titulo,insights')
+      .order('criado_em', { ascending: false })
+      .limit(1)
+      .then(({ data }) => {
+        const r = data?.[0];
+        if (r) setDestaquesIA({ titulo: r.titulo as string, insights: (r.insights as Insight[]) ?? [] });
+      });
+  }, []);
 
   useEffect(() => {
     const supabase = createClient();
@@ -238,7 +252,10 @@ export default function DashboardPage() {
     return FORMAS.map(f => ({ ...f, valor: totais[f.id] || 0 })).filter(f => f.valor > 0);
   }, [fatDiarioDB, filtroUnidade, ano, mesInicio, mesFim]);
 
-  const destaques = insights.slice(0, 3);
+  const ORDEM_TIPO = { alerta: 0, atencao: 1, positivo: 2 } as const;
+  const destaques = [...(destaquesIA?.insights ?? [])]
+    .sort((a, b) => (ORDEM_TIPO[a.tipo] ?? 3) - (ORDEM_TIPO[b.tipo] ?? 3))
+    .slice(0, 3);
 
   return (
     <>
@@ -340,12 +357,20 @@ export default function DashboardPage() {
 
           <div className="xl:col-span-2 bg-white rounded-xl border border-gray-200 p-5">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-sm font-semibold text-gray-900">Destaques do Período</h2>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-gray-900">Destaques do Período</h2>
+                {destaquesIA && <p className="text-[11px] text-gray-400 truncate">{destaquesIA.titulo}</p>}
+              </div>
               <a href="/dashboard/insights" className="text-xs text-amber-700 hover:text-amber-900 font-medium">Ver todos →</a>
             </div>
             <div className="space-y-3">
+              {destaques.length === 0 && (
+                <p className="text-xs text-gray-400 py-6 text-center">
+                  A análise automática sai nos dias 1 e 15. Próxima: {proximaAnalise()}.
+                </p>
+              )}
               {destaques.map((item) => {
-                const { Icon, bg, text, border } = insightIconMap[item.tipo];
+                const { Icon, bg, text, border } = insightIconMap[item.tipo] ?? insightIconMap.atencao;
                 return (
                   <div key={item.id} className={`flex gap-3 p-3 rounded-lg border ${bg} ${border}`}>
                     <Icon size={16} className={`${text} flex-shrink-0 mt-0.5`} />

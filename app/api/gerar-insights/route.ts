@@ -1,27 +1,46 @@
 import { type NextRequest, NextResponse } from 'next/server';
-import { getInsights } from '@/lib/insights-service';
+import { gerarAnalise, type TipoAnalise } from '@/lib/insights-service';
+import { hojeBR } from '@/lib/insights-datas';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 120;
 
 /**
- * GET /api/gerar-insights
+ * GET /api/gerar-insights — só o agendamento da Vercel (vercel.json, dias 1 e 15 às 6h de Brasília).
+ * Exige Authorization: Bearer <CRON_SECRET>. Sem o segredo configurado, ninguém gera (evita custo).
  *
- * - Chamado pelo cron do Vercel toda segunda-feira às 6h (BRT)
- *   com o header Authorization: Bearer <CRON_SECRET>  → força atualização
- * - Chamado pelo botão "Atualizar" na tela de Insights
- *   sem Authorization                                  → retorna cache se válido
+ *  - dia 1  → análise 'mensal'  (fechamento do mês anterior)
+ *  - dia 15 → análise 'parcial' (dias 1 a 14 do mês)
+ *  - outros dias → não faz nada
+ *
+ * Para testes (com o mesmo segredo): ?tipo=mensal|parcial  ?refazer=1  ?simular=1 (sem IA, sem custo)
  */
 export async function GET(request: NextRequest) {
-  const authHeader   = request.headers.get('authorization');
-  const segredo      = process.env.CRON_SECRET;
-  // Sem CRON_SECRET configurado ninguém força a geração (evita "Bearer undefined" disparar custo).
-  const isCron       = !!segredo && authHeader === `Bearer ${segredo}`;
+  const segredo = process.env.CRON_SECRET;
+  if (!segredo || request.headers.get('authorization') !== `Bearer ${segredo}`) {
+    return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
+  }
+
+  const params = request.nextUrl.searchParams;
+  const pedido = params.get('tipo');
+  let tipo: TipoAnalise | null = pedido === 'mensal' || pedido === 'parcial' ? pedido : null;
+  if (!tipo) {
+    const { dia } = hojeBR();
+    tipo = dia === 1 ? 'mensal' : dia === 15 ? 'parcial' : null;
+  }
+  if (!tipo) return NextResponse.json({ ok: true, ignorado: 'A análise roda só nos dias 1 e 15.' });
 
   try {
-    const data = await getInsights(isCron);
-    return NextResponse.json(data);
+    const resultado = await gerarAnalise(tipo, {
+      refazer: params.get('refazer') === '1',
+      simular: params.get('simular') === '1',
+    });
+    return NextResponse.json({ ok: true, ...resultado });
   } catch (error) {
     console.error('[api/gerar-insights]', error);
-    return NextResponse.json({ error: 'Falha ao gerar insights' }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : 'Falha ao gerar insights' },
+      { status: 500 },
+    );
   }
 }

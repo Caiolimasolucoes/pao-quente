@@ -1,4 +1,5 @@
--- Patch: liga boletos às notas (produtos), guarda o código de barras e marca ajustes automáticos
+-- Patch: liga boletos às notas (produtos), guarda o código de barras, marca ajustes automáticos
+-- e cria a tabela das análises dos Insights Financeiros
 -- Execute no Supabase → SQL Editor → New Query → Run (pode rodar mais de uma vez sem problema)
 
 ALTER TABLE boletos ADD COLUMN IF NOT EXISTS codigo_barras   TEXT;
@@ -44,5 +45,28 @@ UPDATE boletos b
 SET nota_id = 'nf-' || b.id
 WHERE b.nota_id IS NULL
   AND EXISTS (SELECT 1 FROM compras c WHERE c.nota_id = 'nf-' || b.id);
+
+-- Insights Financeiros: análises da IA geradas no dia 1 (mês anterior) e no dia 15 (parcial do mês).
+CREATE TABLE IF NOT EXISTS insights_ia (
+  id              TEXT PRIMARY KEY,
+  criado_em       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  tipo            TEXT NOT NULL,          -- 'mensal' | 'parcial'
+  periodo_inicio  DATE NOT NULL,
+  periodo_fim     DATE NOT NULL,
+  titulo          TEXT NOT NULL,
+  insights        JSONB NOT NULL DEFAULT '[]'::jsonb,
+  analise         TEXT NOT NULL DEFAULT '',
+  dados           JSONB,
+  modelo          TEXT
+);
+
+CREATE INDEX IF NOT EXISTS insights_ia_criado_em_idx ON insights_ia (criado_em DESC);
+
+ALTER TABLE insights_ia ENABLE ROW LEVEL SECURITY;
+
+-- Gravação só pelo servidor (service role); usuários logados apenas consultam.
+DROP POLICY IF EXISTS "autenticados leem insights_ia" ON insights_ia;
+CREATE POLICY "autenticados leem insights_ia" ON insights_ia
+  FOR SELECT TO authenticated USING (true);
 
 NOTIFY pgrst, 'reload schema';
