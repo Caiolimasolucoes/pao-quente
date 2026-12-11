@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, Fragment } from 'react';
 import Header from '@/components/layout/Header';
 import Modal from '@/components/ui/Modal';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { formatCurrency, formatDate } from '@/lib/utils';
-import { Plus, AlertCircle, Link2, Building2, Search, X, Truck, CheckCircle2, Pencil, Download, Trash2, AlertTriangle } from 'lucide-react';
+import { Plus, AlertCircle, Link2, Building2, Search, X, Truck, CheckCircle2, Pencil, Download, Trash2, AlertTriangle, ChevronDown, ChevronRight, Copy, Package, Barcode } from 'lucide-react';
+import { formatarCodigo } from '@/lib/lancamento-foto/codigo-boleto';
 import { useUnit } from '@/contexts/UnitContext';
 import { useDateRange } from '@/contexts/DateRangeContext';
 import { createClient } from '@/lib/supabase/client';
@@ -165,6 +166,155 @@ function FornecedorAutocomplete({
   );
 }
 
+interface ProdutoNota {
+  id: string;
+  produto: string;
+  quantidade: number | null;
+  unidade: string | null;
+  valor_unitario: number | null;
+  valor_total: number;
+  categoria: string | null;
+  ajuste_automatico?: string | null;
+  numero_nota?: string | null;
+  data: string;
+}
+
+interface BoletoResumo {
+  id: string;
+  unidade_id: string;
+  fornecedor: string;
+  valor: number;
+  vencimento: string;
+  status: string | null;
+  vinculado_compra: boolean | null;
+  nota_id?: string | null;
+  codigo_barras?: string | null;
+  numero_nota?: string | null;
+}
+
+async function buscarDetalheBoleto(b: BoletoResumo) {
+  const supabase = createClient();
+  const consulta = b.nota_id
+    ? supabase.from('compras').select('*').eq('nota_id', b.nota_id)
+    : supabase.from('compras').select('*').eq('unidade_id', b.unidade_id).eq('fornecedor', b.fornecedor).eq('data', b.vencimento);
+  const [produtos, parcelas] = await Promise.all([
+    b.nota_id || b.vinculado_compra ? consulta.order('produto') : Promise.resolve({ data: [], error: null }),
+    b.nota_id
+      ? supabase.from('boletos').select('id, valor, vencimento, status').eq('nota_id', b.nota_id).order('vencimento')
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  return {
+    produtos: (produtos.data ?? []) as ProdutoNota[],
+    parcelas: (parcelas.data ?? []) as { id: string; valor: number; vencimento: string; status: string | null }[],
+    erro: produtos.error?.message ?? null,
+    aproximado: !b.nota_id,
+  };
+}
+
+type DetalheBoleto = Awaited<ReturnType<typeof buscarDetalheBoleto>>;
+
+function PainelProdutosBoleto({ boleto, detalhe }: { boleto: BoletoResumo; detalhe: DetalheBoleto | null }) {
+  const [copiado, setCopiado] = useState(false);
+  const codigoRef = useRef<HTMLInputElement>(null);
+  const codigo = boleto.codigo_barras ?? '';
+
+  async function copiar() {
+    try {
+      await navigator.clipboard.writeText(codigo);
+    } catch {
+      codigoRef.current?.select();
+      document.execCommand?.('copy');
+    }
+    setCopiado(true);
+    setTimeout(() => setCopiado(false), 2000);
+  }
+
+  const total = detalhe ? detalhe.produtos.reduce((s, p) => s + Number(p.valor_total || 0), 0) : 0;
+  const numeroNota = boleto.numero_nota || detalhe?.produtos.find(p => p.numero_nota)?.numero_nota;
+
+  return (
+    <div className="bg-purple-50/40 border-t border-purple-100 px-6 py-4 space-y-3">
+      {codigo && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Barcode size={15} className="text-gray-500" />
+          <span className="text-xs font-semibold text-gray-500 uppercase">Código de barras</span>
+          <input
+            ref={codigoRef}
+            readOnly
+            value={formatarCodigo(codigo)}
+            onFocus={e => e.currentTarget.select()}
+            className="flex-1 min-w-[260px] font-mono text-xs bg-white border border-gray-200 rounded-lg px-2 py-1.5 text-gray-800"
+          />
+          <button onClick={copiar} className="flex items-center gap-1 text-xs font-semibold text-purple-700 bg-white border border-purple-200 hover:bg-purple-50 px-3 py-1.5 rounded-lg">
+            <Copy size={12} /> {copiado ? 'Copiado!' : 'Copiar'}
+          </button>
+        </div>
+      )}
+
+      {!detalhe ? (
+        <p className="text-xs text-gray-400">Carregando produtos…</p>
+      ) : detalhe.erro ? (
+        <p className="text-xs text-red-600">Não consegui carregar os produtos: {detalhe.erro}</p>
+      ) : detalhe.produtos.length === 0 ? (
+        <p className="text-xs text-gray-500">Nenhum produto ligado a este boleto.</p>
+      ) : (
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
+            <Package size={13} /> {detalhe.produtos.length} produto{detalhe.produtos.length > 1 ? 's' : ''} da nota
+            {numeroNota && <span className="text-gray-400 font-normal">· NF {numeroNota}</span>}
+            <span className="text-gray-400 font-normal">· {formatDate(detalhe.produtos[0].data)}</span>
+            {detalhe.aproximado && <span className="text-gray-400 font-normal">(ligados por fornecedor e data)</span>}
+          </p>
+          <div className="overflow-x-auto bg-white rounded-lg border border-gray-200">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-gray-50 text-gray-500">
+                  <th className="text-left px-3 py-2 font-semibold">Produto</th>
+                  <th className="text-left px-3 py-2 font-semibold">Categoria</th>
+                  <th className="text-right px-3 py-2 font-semibold">Qtd</th>
+                  <th className="text-right px-3 py-2 font-semibold">Valor Unit.</th>
+                  <th className="text-right px-3 py-2 font-semibold">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-50">
+                {detalhe.produtos.map(p => (
+                  <tr key={p.id}>
+                    <td className="px-3 py-1.5 text-gray-800">
+                      {p.produto}
+                      {p.ajuste_automatico && <span className="block text-[10px] font-semibold text-red-600">✎ ajustado: {p.ajuste_automatico}</span>}
+                    </td>
+                    <td className="px-3 py-1.5 text-gray-500">{p.categoria}</td>
+                    <td className={`px-3 py-1.5 text-right tabular-nums ${p.ajuste_automatico && /quantidade/i.test(p.ajuste_automatico) ? 'text-red-600 font-semibold' : 'text-gray-700'}`}>
+                      {p.quantidade != null ? Number(p.quantidade).toLocaleString('pt-BR', { maximumFractionDigits: 3 }) : '—'} {p.unidade}
+                    </td>
+                    <td className={`px-3 py-1.5 text-right tabular-nums ${p.ajuste_automatico && /unit/i.test(p.ajuste_automatico) ? 'text-red-600 font-semibold' : 'text-gray-700'}`}>
+                      {p.valor_unitario != null ? formatCurrency(Number(p.valor_unitario)) : '—'}
+                    </td>
+                    <td className="px-3 py-1.5 text-right tabular-nums font-semibold text-gray-900">{formatCurrency(Number(p.valor_total))}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-gray-50">
+                  <td colSpan={4} className="px-3 py-2 font-semibold text-gray-700">Total dos produtos</td>
+                  <td className="px-3 py-2 text-right tabular-nums font-bold text-gray-900">{formatCurrency(total)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {detalhe && detalhe.parcelas.length > 1 && (
+        <p className="text-xs text-gray-600">
+          Esta nota foi paga em {detalhe.parcelas.length} boletos:{' '}
+          {detalhe.parcelas.map(p => `${formatDate(p.vencimento)} ${formatCurrency(Number(p.valor))}${p.status === 'pago' ? ' (pago)' : ''}`).join(' · ')}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function BoletosPage() {
   const [listaBoletos, setListaBoletos]   = useState<any[]>([]);
   const [fornecedoresDB, setFornecedoresDB] = useState<any[]>([]);
@@ -209,6 +359,14 @@ export default function BoletosPage() {
   const [expOpen, setExpOpen]               = useState(false);
   const [expUnit, setExpUnit]               = useState('todas');
   const [confirmDelete, setConfirmDelete]   = useState<any>(null);
+  const [boletoAberto, setBoletoAberto]     = useState<string | null>(null);
+  const [detalhes, setDetalhes]             = useState<Record<string, DetalheBoleto>>({});
+
+  function alternarDetalhe(b: BoletoResumo) {
+    if (boletoAberto === b.id) { setBoletoAberto(null); return; }
+    setBoletoAberto(b.id);
+    buscarDetalheBoleto(b).then(d => setDetalhes(prev => ({ ...prev, [b.id]: d })));
+  }
   const [excluindo, setExcluindo]           = useState(false);
   // Campos do formulário
   const [formUnidade, setFormUnidade]   = useState('');
@@ -519,10 +677,20 @@ export default function BoletosPage() {
                   {lista.map(b => {
                     const ub = getUnitBadge(b.unidade_id);
                     const statusComp = calcStatus(b);
+                    const temDetalhe = !!(b.nota_id || b.codigo_barras || b.vinculado_compra);
+                    const aberto = boletoAberto === b.id;
                     return (
-                    <tr key={b.id} className={`hover:bg-gray-50 ${statusComp === 'vencido' ? 'bg-red-50/40' : ''}`}>
+                    <Fragment key={b.id}>
+                    <tr className={`hover:bg-gray-50 ${statusComp === 'vencido' ? 'bg-red-50/40' : ''} ${aberto ? 'bg-purple-50/40' : ''}`}>
                       <td className="px-4 py-3 font-medium text-gray-900">
-                        <div className="flex items-center gap-2">
+                        <div
+                          className={`flex items-center gap-2 ${temDetalhe ? 'cursor-pointer' : ''}`}
+                          onClick={() => temDetalhe && alternarDetalhe(b)}
+                          title={temDetalhe ? 'Ver produtos e código de barras' : undefined}
+                        >
+                          {temDetalhe
+                            ? (aberto ? <ChevronDown size={14} className="text-purple-600 flex-shrink-0" /> : <ChevronRight size={14} className="text-gray-400 flex-shrink-0" />)
+                            : <span className="w-[14px] flex-shrink-0" />}
                           {b.fornecedor}
                           <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${ub.cor}`}>
                             {ub.nome}
@@ -557,11 +725,24 @@ export default function BoletosPage() {
                         {formatDate(b.vencimento)}
                       </td>
                       <td className="px-4 py-3">
-                        {b.vinculado_compra && (
-                          <span className="inline-flex items-center gap-1 text-xs bg-purple-50 text-purple-700 px-2 py-0.5 rounded-full ring-1 ring-purple-600/20">
-                            <Link2 size={10} /> Compra
-                          </span>
-                        )}
+                        <div className="flex flex-col items-start gap-1">
+                          {b.vinculado_compra && (
+                            <button
+                              onClick={() => alternarDetalhe(b)}
+                              className="inline-flex items-center gap-1 text-xs bg-purple-50 text-purple-700 px-2 py-0.5 rounded-full ring-1 ring-purple-600/20 hover:bg-purple-100 whitespace-nowrap"
+                            >
+                              <Link2 size={10} /> {aberto ? 'Fechar produtos' : 'Ver produtos'}
+                            </button>
+                          )}
+                          {b.codigo_barras && !b.vinculado_compra && (
+                            <button
+                              onClick={() => alternarDetalhe(b)}
+                              className="inline-flex items-center gap-1 text-xs bg-gray-50 text-gray-600 px-2 py-0.5 rounded-full ring-1 ring-gray-300 hover:bg-gray-100 whitespace-nowrap"
+                            >
+                              <Barcode size={10} /> Código
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3"><StatusBadge status={statusComp} /></td>
                       <td className="px-4 py-3">
@@ -586,6 +767,14 @@ export default function BoletosPage() {
                         </div>
                       </td>
                     </tr>
+                    {aberto && (
+                      <tr>
+                        <td colSpan={11} className="p-0">
+                          <PainelProdutosBoleto boleto={b} detalhe={detalhes[b.id] ?? null} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                     );
                   })}
                   {lista.length === 0 && (

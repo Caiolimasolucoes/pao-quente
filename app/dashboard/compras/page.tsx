@@ -46,16 +46,31 @@ function mostrarNumero(v: number | string | null | undefined, casas: number) {
 }
 
 // O Resumo/DRE soma os boletos, então a diferença do total precisa ir para o boleto da mesma nota.
-async function ajustarBoletoVinculado(compra: { unidade_id: string; fornecedor: string; data: string }, diferenca: number): Promise<{ tipo: 'ok' | 'info' | 'erro'; texto: string } | null> {
+async function ajustarBoletoVinculado(compra: { unidade_id: string; fornecedor: string; data: string; nota_id?: string | null }, diferenca: number): Promise<{ tipo: 'ok' | 'info' | 'erro'; texto: string } | null> {
   if (Math.abs(diferenca) < 0.005) return null;
   const supabase = createClient();
-  const { data } = await supabase
-    .from('boletos')
-    .select('id, valor, valor_pago, status')
-    .eq('unidade_id', compra.unidade_id)
-    .eq('fornecedor', compra.fornecedor)
-    .eq('vencimento', compra.data)
-    .eq('vinculado_compra', true);
+  let data: { id: string; valor: number; valor_pago: number | null; status: string }[] | null = null;
+  if (compra.nota_id) {
+    // Boletos da mesma nota (ligados pelo Lançamento por Foto).
+    const r = await supabase.from('boletos').select('id, valor, valor_pago, status').eq('nota_id', compra.nota_id);
+    data = r.data;
+    if (data && data.length > 1) {
+      return {
+        tipo: 'info',
+        texto: `Compra salva. A nota de ${compra.fornecedor} tem ${data.length} boletos (parcelas): ajuste o valor da parcela certa em Gestão de Boletos (o Resumo usa os boletos).`,
+      };
+    }
+  }
+  if (!data || data.length === 0) {
+    const r = await supabase
+      .from('boletos')
+      .select('id, valor, valor_pago, status')
+      .eq('unidade_id', compra.unidade_id)
+      .eq('fornecedor', compra.fornecedor)
+      .eq('vencimento', compra.data)
+      .eq('vinculado_compra', true);
+    data = r.data;
+  }
 
   if (!data || data.length !== 1) {
     return {
@@ -75,11 +90,12 @@ async function ajustarBoletoVinculado(compra: { unidade_id: string; fornecedor: 
   return { tipo: 'ok', texto: `Salvo. Boleto de ${compra.fornecedor} ajustado para ${formatCurrency(novoValor)}.` };
 }
 
-function CampoNumeroInline({ valor, casas, onSalvar, rotulo }: {
+function CampoNumeroInline({ valor, casas, onSalvar, rotulo, destaque }: {
   valor: number | string | null | undefined;
   casas: number;
   onSalvar: (novo: number | null) => void;
   rotulo: string;
+  destaque?: boolean;
 }) {
   const original = mostrarNumero(valor, casas);
   return (
@@ -104,7 +120,7 @@ function CampoNumeroInline({ valor, casas, onSalvar, rotulo }: {
         e.currentTarget.value = mostrarNumero(novo, casas);
         onSalvar(novo);
       }}
-      className="w-20 text-right tabular-nums text-gray-700 bg-transparent border-0 border-b border-dashed border-gray-300 hover:border-amber-500 focus:border-solid focus:border-amber-500 focus:bg-amber-50 rounded-sm px-1 py-0.5 focus:outline-none"
+      className={`w-20 text-right tabular-nums ${destaque ? 'text-red-600 font-semibold border-red-400' : 'text-gray-700 border-gray-300'} bg-transparent border-0 border-b border-dashed hover:border-amber-500 focus:border-solid focus:border-amber-500 focus:bg-amber-50 rounded-sm px-1 py-0.5 focus:outline-none`}
     />
   );
 }
@@ -381,7 +397,8 @@ export default function ComprasPage() {
       const unit = campo === 'valor_unitario' ? valor : (c.valor_unitario != null ? Number(c.valor_unitario) : null);
       const totalAntigo = Number(c.valor_total);
       const novoTotal = qtd && unit ? arred(qtd * unit) : totalAntigo;
-      const patch = { quantidade: qtd, valor_unitario: unit, valor_total: novoTotal };
+      const patch: Record<string, number | null> = { quantidade: qtd, valor_unitario: unit, valor_total: novoTotal };
+      if (c.ajuste_automatico) patch.ajuste_automatico = null; // corrigido à mão: tira a marca vermelha
 
       listaRef.current = listaRef.current.map(x => x.id === id ? { ...x, ...patch } : x);
       setListaCompras(listaRef.current);
@@ -528,6 +545,7 @@ export default function ComprasPage() {
       unidade: formUnMedida,
       valor_unitario: parseFloat(formVlrUnit) || null,
       valor_total: parseFloat(valorTotal),
+      ...(editandoCompra.ajuste_automatico ? { ajuste_automatico: null } : {}),
     }).eq('id', editandoCompra.id);
     if (error) { setErroEdit('Erro ao salvar: ' + error.message); setSalvandoEdit(false); return; }
     const ajuste = await ajustarBoletoVinculado(editandoCompra, parseFloat(valorTotal) - Number(editandoCompra.valor_total));
@@ -621,7 +639,14 @@ export default function ComprasPage() {
                   {lista.map(c => (
                     <tr key={c.id} className="hover:bg-gray-50">
                       <td className="px-4 py-3 text-gray-500 text-xs whitespace-nowrap">{formatDate(c.data)}</td>
-                      <td className="px-4 py-3 font-medium text-gray-900">{c.produto}</td>
+                      <td className="px-4 py-3 font-medium text-gray-900">
+                        {c.produto}
+                        {c.ajuste_automatico && (
+                          <span className="block text-[11px] font-semibold text-red-600" title="Corrigido automaticamente na leitura da foto. Edite a quantidade ou o valor para tirar a marca.">
+                            ✎ ajustado: {c.ajuste_automatico}
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-gray-600">{c.fornecedor}</td>
                       <td className="px-4 py-3">
                         <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700 ring-1 ring-blue-600/20">{c.categoria}</span>
@@ -642,6 +667,7 @@ export default function ComprasPage() {
                             valor={c.quantidade}
                             casas={3}
                             rotulo={`Quantidade de ${c.produto}`}
+                            destaque={!!c.ajuste_automatico && /quantidade/i.test(c.ajuste_automatico)}
                             onSalvar={v => salvarInline(c.id, 'quantidade', v)}
                           />
                           <span className="text-xs text-gray-400">{c.unidade}</span>
@@ -654,6 +680,7 @@ export default function ComprasPage() {
                             valor={c.valor_unitario}
                             casas={2}
                             rotulo={`Valor unitário de ${c.produto}`}
+                            destaque={!!c.ajuste_automatico && /unit/i.test(c.ajuste_automatico)}
                             onSalvar={v => salvarInline(c.id, 'valor_unitario', v)}
                           />
                         </span>
