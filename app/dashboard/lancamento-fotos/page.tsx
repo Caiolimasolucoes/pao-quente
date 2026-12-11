@@ -381,7 +381,9 @@ export default function LancamentoFotosPage() {
         }
       }
     };
-    await Promise.all(Array.from({ length: SIMULTANEAS }, trabalhador));
+    // Os leitores começam com alguns segundos de diferença: assim o primeiro grava o prompt no
+    // cache da IA e os outros já leem dele (custa 10%), em vez de os três pagarem a gravação.
+    await Promise.all(Array.from({ length: SIMULTANEAS }, (_, i) => esperar(i * 4000).then(trabalhador)));
     rodandoRef.current = false;
     setProcessando(false);
     buscarConsumo().then(aplicarConsumo);

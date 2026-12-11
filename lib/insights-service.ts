@@ -143,33 +143,51 @@ Gere entre 5 e 8 insights. Priorize os mais críticos. Use apenas números dos d
   const modelo = 'claude-sonnet-4-6';
   const msg  = await client.messages.create({
     model:      modelo,
-    max_tokens: 2048,
+    max_tokens: 4096, // com 2048 a resposta era cortada no meio e a análise se perdia (paga e jogada fora)
     messages:   [{ role: 'user', content: prompt }],
   });
 
-  const raw     = msg.content[0].type === 'text' ? msg.content[0].text.trim() : '{}';
-  const cleaned = raw.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '');
+  const raw = msg.content
+    .filter((b): b is Anthropic.TextBlock => b.type === 'text')
+    .map(b => b.text)
+    .join('');
+  const inicio = raw.indexOf('{');
+  const fim = raw.lastIndexOf('}');
 
   try {
-    const resultado = JSON.parse(cleaned) as Pick<InsightsCache, 'insights' | 'analise'>;
+    if (msg.stop_reason === 'max_tokens' || inicio < 0 || fim <= inicio) throw new Error('resposta incompleta');
+    const resultado = JSON.parse(raw.slice(inicio, fim + 1)) as Pick<InsightsCache, 'insights' | 'analise'>;
     await registrarUsoIA({ rota: 'gerar-insights', modelo, usage: msg.usage, sucesso: true });
     return resultado;
   } catch {
-    console.error('[insights-service] Falha ao parsear resposta do Claude');
+    console.error('[insights-service] Falha ao ler resposta do Claude');
     await registrarUsoIA({ rota: 'gerar-insights', modelo, usage: msg.usage, sucesso: false });
-    return { insights: [], analise: cleaned };
+    // Não grava em cache: uma falha não pode ficar sendo mostrada a semana toda.
+    throw new Error('Falha ao gerar insights');
   }
 }
 
+function demonstracao(): InsightsCache {
+  return {
+    geradoEm: new Date().toISOString(),
+    fonte:    'mock',
+    insights: insightsMock,
+    analise:  analiseMock.trim(),
+  };
+}
+
 /**
- * Retorna insights do cache (se válido) ou chama o Claude.
+ * Retorna insights do cache (se válido) ou os de demonstração.
+ * A IA só é chamada quando `forcarAtualizacao` é true: abrir a tela nunca gera custo.
+ * (Os números desta análise ainda vêm de lib/mock-data, não do banco — por isso ela fica
+ * desligada até ser ligada aos dados reais.)
  * @param forcarAtualizacao  true → ignora cache e chama Claude de imediato
  */
 export async function getInsights(forcarAtualizacao = false): Promise<InsightsCache> {
   // 1. Cache válido?
   if (!forcarAtualizacao) {
-    const cache = lerCache();
-    if (cache && cacheValido(cache)) return cache;
+    const salvo = lerCache();
+    return salvo && cacheValido(salvo) ? salvo : demonstracao();
   }
 
   // 2. Sem chave configurada → mock estático

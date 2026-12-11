@@ -46,7 +46,13 @@ export async function POST(request: NextRequest) {
     const response = await client.messages.create({
       model: MODELO,
       max_tokens: 8000,
-      system: montarPrompt(categoriasBoleto.length ? categoriasBoleto : CATEGORIAS_BOLETO_FALLBACK, hoje),
+      // O prompt é igual em todas as fotos do dia: fica em cache por 5 min e as fotos seguintes
+      // pagam só 10% dele. Nada que muda por foto pode entrar aqui (a imagem vem depois).
+      system: [{
+        type: 'text',
+        text: montarPrompt(categoriasBoleto.length ? categoriasBoleto : CATEGORIAS_BOLETO_FALLBACK, hoje),
+        cache_control: { type: 'ephemeral' },
+      }],
       messages: [
         {
           role: 'user',
