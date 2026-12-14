@@ -39,6 +39,9 @@ interface ConsumoMes {
 
 const CHAVE_COTACAO = 'pq_cotacao_usd';
 const COTACAO_PADRAO = 5.5;
+// Custo de referência por foto (US$), medido em testes com o cache ligado: boleto ≈ 0,005,
+// nota com muitos itens ≈ 0,02–0,03. Usado até haver leituras suficientes no mês para tirar a média real.
+const CUSTO_REF_FOTO = 0.015;
 
 async function buscarConsumo(): Promise<{ consumo: ConsumoMes | null; cotacaoSalva: number | null }> {
   let cotacaoSalva: number | null = null;
@@ -774,7 +777,7 @@ export default function LancamentoFotosPage() {
             </div>
           )}
 
-          <PainelConsumo consumo={consumo} indisponivel={consumoIndisponivel} cotacao={cotacao} onCotacao={alterarCotacao} />
+          <PainelConsumo consumo={consumo} indisponivel={consumoIndisponivel} cotacao={cotacao} onCotacao={alterarCotacao} naFila={nPendentes} />
         </div>
       </div>
 
@@ -1328,8 +1331,9 @@ function EdicaoBoleto({ l, categorias, compras, onMudar, onJuntar }: {
   );
 }
 
-function PainelConsumo({ consumo, indisponivel, cotacao, onCotacao }: {
+function PainelConsumo({ consumo, indisponivel, cotacao, onCotacao, naFila }: {
   consumo: ConsumoMes | null;
+  naFila: number;
   indisponivel: boolean;
   cotacao: number;
   onCotacao: (v: number) => void;
@@ -1344,6 +1348,8 @@ function PainelConsumo({ consumo, indisponivel, cotacao, onCotacao }: {
     </div>
   );
   const usdBrl = (v: number) => `${formatUsd(v)} (≈ ${formatCurrency(v * cotacao)})`;
+  // Estimativa: média real do mês quando já há 5+ leituras; senão o valor de referência dos testes.
+  const custoPorFoto = consumo && consumo.fotos.n >= 5 ? mediaFoto : CUSTO_REF_FOTO;
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 px-4 py-3 space-y-2">
@@ -1363,6 +1369,17 @@ function PainelConsumo({ consumo, indisponivel, cotacao, onCotacao }: {
           <div className="border-t border-gray-100 pt-2">{linha('Total do mês', usdBrl(total))}</div>
         </>
       )}
+      <div className="border-t border-gray-100 pt-2 space-y-1">
+        <p className="text-[11px] font-semibold text-gray-500">Estimativa</p>
+        {naFila > 0 && linha(`Fotos na fila (${naFila})`, `≈ ${usdBrl(naFila * custoPorFoto)}`)}
+        {linha('100 fotos', `≈ ${usdBrl(100 * custoPorFoto)}`)}
+        <p className="text-[10px] text-gray-400">
+          {consumo && consumo.fotos.n >= 5
+            ? 'Pela média real das leituras deste mês.'
+            : 'Valor de referência; passa a usar a média real depois de 5 leituras no mês.'}
+          {' '}Notas com muitos itens custam mais que boletos.
+        </p>
+      </div>
       <label className="flex items-center justify-end gap-2 text-[11px] text-gray-400">
         Cotação do dólar (R$)
         <input
