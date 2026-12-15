@@ -32,12 +32,14 @@ type Usuario = {
   ver_historico_faturamento: boolean;
   ver_indicadores_sensiveis: boolean;
   abas_permitidas?: string[] | null;
+  ver_consumo_ia: boolean;
 };
 
 function emptyForm(): Omit<Usuario, 'id'> {
   return {
     nome: '', email: '', perfil: 'Operacional', ativo: true,
     unidade_restrita: null, ver_historico_faturamento: true, ver_indicadores_sensiveis: false,
+    ver_consumo_ia: false,
   };
 }
 
@@ -71,7 +73,7 @@ function FormFields({
           <label className="block text-xs font-medium text-gray-700 mb-1.5">Perfil de Acesso</label>
           <select value={f.perfil} onChange={e => {
               const p = e.target.value as PerfilUsuario;
-              setF({ ...f, perfil: p });
+              setF({ ...f, perfil: p, ver_consumo_ia: p === 'Administrador' });
               onPerfilChange?.(p);
             }}
             className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white">
@@ -100,6 +102,12 @@ function FormFields({
             checked={f.ver_indicadores_sensiveis}
             onChange={e => setF({ ...f, ver_indicadores_sensiveis: e.target.checked })} />
           Ver indicadores sensíveis (DRE, lucro, margens)
+        </label>
+        <label className="flex items-center gap-2 text-xs text-gray-700 cursor-pointer">
+          <input type="checkbox" className="w-4 h-4 accent-amber-600"
+            checked={f.ver_consumo_ia}
+            onChange={e => setF({ ...f, ver_consumo_ia: e.target.checked })} />
+          Ver gastos com IA (quanto custou cada leitura de foto)
         </label>
         <label className="flex items-center gap-2 text-xs text-gray-700 cursor-pointer">
           <input type="checkbox" className="w-4 h-4 accent-amber-600"
@@ -188,6 +196,7 @@ export default function UsuariosPage() {
       form.ver_indicadores_sensiveis,
       form.unidade_restrita || null,
       form.nome || 'Novo Usuário',
+      form.ver_consumo_ia,
     );
     setSalvando(false);
     setModalOpen(false);
@@ -204,6 +213,7 @@ export default function UsuariosPage() {
       unidade_restrita: u.unidade_restrita,
       ver_historico_faturamento: u.ver_historico_faturamento,
       ver_indicadores_sensiveis: u.ver_indicadores_sensiveis,
+      ver_consumo_ia: u.ver_consumo_ia ?? u.perfil === 'Administrador',
     });
     // Usa as abas salvas do banco; se null (usuário antigo), usa o padrão do perfil
     setEditAbasSel(u.abas_permitidas ?? ABAS_POR_PERFIL[u.perfil] ?? TODAS_ABAS);
@@ -334,6 +344,9 @@ export default function UsuariosPage() {
                           <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full ${u.ver_indicadores_sensiveis ? 'bg-purple-50 text-purple-700 ring-1 ring-purple-600/20' : 'bg-gray-100 text-gray-400'}`}>
                             {u.ver_indicadores_sensiveis ? <Eye size={10} /> : <EyeOff size={10} />} Indicadores
                           </span>
+                          <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full ${u.ver_consumo_ia ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-600/20' : 'bg-gray-100 text-gray-400'}`}>
+                            {u.ver_consumo_ia ? <Eye size={10} /> : <EyeOff size={10} />} Gastos IA
+                          </span>
                         </div>
                       </td>
                       <td className="px-4 py-3">
@@ -364,6 +377,7 @@ export default function UsuariosPage() {
           <div className="flex flex-wrap gap-4 text-xs text-gray-600">
             <div className="flex items-center gap-1.5"><History size={12} className="text-emerald-600" /> <strong>Histórico fat.:</strong> acesso ao histórico completo de faturamento</div>
             <div className="flex items-center gap-1.5"><Eye size={12} className="text-purple-600" /> <strong>Indicadores:</strong> visualizar DRE, lucro e margens</div>
+            <div className="flex items-center gap-1.5"><Eye size={12} className="text-amber-600" /> <strong>Gastos IA:</strong> ver quanto foi gasto com a leitura das fotos</div>
             <div className="flex items-center gap-1.5"><Building2 size={12} className="text-gray-600" /> <strong>Unidade restrita:</strong> acesso limitado a uma só unidade</div>
           </div>
         </div>

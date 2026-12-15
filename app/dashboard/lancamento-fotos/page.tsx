@@ -149,7 +149,7 @@ function resumoLeitura(r: RespostaIA | null, tipo: TipoFoto) {
 
 export default function LancamentoFotosPage() {
   const { unidades } = useUnit();
-  const { unidadeRestrita } = usePermissoes();
+  const { unidadeRestrita, verConsumoIA } = usePermissoes();
   const { formas } = useFormasPagamento();
   const [unidadeEscolhida, setUnidadeEscolhida] = useState('1');
   const unidadeId = unidadeRestrita ?? unidadeEscolhida;
@@ -636,7 +636,7 @@ export default function LancamentoFotosPage() {
                         {fotosCaptura.length} foto{fotosCaptura.length > 1 ? 's' : ''} · {nLidas} lida{nLidas === 1 ? '' : 's'}
                         {nErros > 0 && <span className="text-red-600"> · {nErros} com erro</span>}
                       </span>
-                      {custoLeva > 0 && <span className="text-xs text-gray-400">IA nesta leva: {formatUsd(custoLeva)} (≈ {formatCurrency(custoLeva * cotacao)})</span>}
+                      {verConsumoIA && custoLeva > 0 && <span className="text-xs text-gray-400">IA nesta leva: {formatUsd(custoLeva)} (≈ {formatCurrency(custoLeva * cotacao)})</span>}
                     </div>
                     <div className="w-full bg-gray-100 rounded-full h-2">
                       <div className="bg-amber-500 h-2 rounded-full transition-all" style={{ width: `${(nLidas / fotosCaptura.length) * 100}%` }} />
@@ -777,7 +777,7 @@ export default function LancamentoFotosPage() {
             </div>
           )}
 
-          <PainelConsumo consumo={consumo} indisponivel={consumoIndisponivel} cotacao={cotacao} onCotacao={alterarCotacao} naFila={nPendentes} />
+          {verConsumoIA && <PainelConsumo consumo={consumo} indisponivel={consumoIndisponivel} cotacao={cotacao} onCotacao={alterarCotacao} naFila={nPendentes} />}
         </div>
       </div>
 
@@ -913,6 +913,7 @@ function CartaoLancamento({
 }) {
   const alertas = l.salvo ? [] : alertasDoLancamento(l);
   const travas = l.salvo ? [] : bloqueios(l);
+  const { verConsumoIA } = usePermissoes();
   const custo = fotos.reduce((s, f) => s + (f.custoUsd ?? 0), 0);
 
   let selo: React.ReactNode;
@@ -948,7 +949,7 @@ function CartaoLancamento({
         <div className="flex-1 min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">{selo}</div>
           <p className="text-sm font-semibold text-gray-800 truncate">{titulo}</p>
-          {custo > 0 && <p className="text-[10px] text-gray-400">Leitura IA: {formatUsd(custo)}</p>}
+          {verConsumoIA && custo > 0 && <p className="text-[10px] text-gray-400">Leitura IA: {formatUsd(custo)}</p>}
         </div>
         {l.salvo ? (
           <span className="flex items-center gap-1 text-xs font-semibold text-green-700"><CheckCircle2 size={14} /> Salvo</span>

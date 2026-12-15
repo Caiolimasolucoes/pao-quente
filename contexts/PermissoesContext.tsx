@@ -2,24 +2,9 @@
 
 import { createContext, useContext, useState, useEffect } from 'react';
 
-export const TODAS_ABAS = [
-  '/dashboard',
-  '/dashboard/faturamento',
-  '/dashboard/indicadores',
-  '/dashboard/compras',
-  '/dashboard/boletos',
-  '/dashboard/insights',
-  '/dashboard/lancamento-fotos',
-  '/dashboard/cadastros',
-  '/dashboard/usuarios',
-];
+import { TODAS_ABAS, ABAS_POR_PERFIL, abasDoUsuario } from '@/lib/permissoes';
 
-export const ABAS_POR_PERFIL: Record<string, string[]> = {
-  'Administrador':      TODAS_ABAS,
-  'Gestor Financeiro':  TODAS_ABAS.filter(a => a !== '/dashboard/usuarios'),
-  'Operacional':        ['/dashboard', '/dashboard/faturamento', '/dashboard/compras', '/dashboard/lancamento-fotos', '/dashboard/cadastros'],
-  'Visualizador':       TODAS_ABAS.filter(a => !['/dashboard/usuarios', '/dashboard/cadastros'].includes(a)),
-};
+export { TODAS_ABAS, ABAS_POR_PERFIL };
 
 export type UsuarioLogado = {
   id: string;
@@ -31,6 +16,7 @@ export type UsuarioLogado = {
   ver_historico_faturamento: boolean;
   ver_indicadores_sensiveis: boolean;
   abas_permitidas: string[] | null;
+  ver_consumo_ia?: boolean;
 };
 
 interface PermissoesCtx {
@@ -41,6 +27,8 @@ interface PermissoesCtx {
   verHistoricoFaturamento: boolean;
   verIndicadoresSensiveis: boolean;
   unidadeRestrita: string | null;
+  /** Pode ver quanto foi gasto com a IA (painel de consumo e custo por leitura). */
+  verConsumoIA: boolean;
   simulandoComo: string | null;
   setPermissoes: (
     abas: string[],
@@ -50,6 +38,7 @@ interface PermissoesCtx {
     indicadores: boolean,
     unidade: string | null,
     nome: string,
+    consumoIA?: boolean,
   ) => void;
   resetarAdmin: () => void;
 }
@@ -62,6 +51,7 @@ const Ctx = createContext<PermissoesCtx>({
   verHistoricoFaturamento: true,
   verIndicadoresSensiveis: true,
   unidadeRestrita: null,
+  verConsumoIA: false,
   simulandoComo: null,
   setPermissoes: () => {},
   resetarAdmin: () => {},
@@ -69,12 +59,13 @@ const Ctx = createContext<PermissoesCtx>({
 
 function aplicarPerfil(u: UsuarioLogado) {
   return {
-    abas:       u.abas_permitidas ?? ABAS_POR_PERFIL[u.perfil] ?? TODAS_ABAS,
+    abas:       abasDoUsuario(u.perfil, u),
     resFin:     u.ver_indicadores_sensiveis,
     resComp:    true,
     historico:  u.ver_historico_faturamento,
     indicadores: u.ver_indicadores_sensiveis,
     unidade:    u.unidade_restrita ?? null,
+    consumoIA:  u.ver_consumo_ia ?? u.perfil === 'Administrador',
   };
 }
 
@@ -87,6 +78,8 @@ export function PermissoesProvider({ children }: { children: React.ReactNode }) 
   const [verIndicadoresSensiveis, setVerIndicadores]   = useState(true);
   const [unidadeRestrita, setUnidadeRestrita]          = useState<string | null>(null);
   const [simulandoComo, setSimulandoComo]              = useState<string | null>(null);
+  // Sem perfil carregado = dono do sistema (mesma regra do servidor); o padrão é esconder até carregar.
+  const [verConsumoIA, setVerConsumoIA]                = useState(false);
 
   useEffect(() => {
     async function carregarSessao() {
@@ -94,7 +87,7 @@ export function PermissoesProvider({ children }: { children: React.ReactNode }) 
         const res = await fetch('/api/usuarios/me');
         if (!res.ok) return;
         const perfil: UsuarioLogado | null = await res.json();
-        if (!perfil) return;
+        if (!perfil) { setVerConsumoIA(true); return; } // logado sem perfil = dono do sistema
         setUsuarioLogado(perfil);
         // Só aplica permissões do banco se não estiver em modo simulação
         setSimulandoComo(prev => {
@@ -106,6 +99,7 @@ export function PermissoesProvider({ children }: { children: React.ReactNode }) 
           setVerHistorico(p.historico);
           setVerIndicadores(p.indicadores);
           setUnidadeRestrita(p.unidade);
+          setVerConsumoIA(p.consumoIA);
           return null;
         });
       } catch { /* sessão não disponível */ }
@@ -129,6 +123,7 @@ export function PermissoesProvider({ children }: { children: React.ReactNode }) 
     indicadores: boolean,
     unidade: string | null,
     nome: string,
+    consumoIA = false,
   ) {
     setAbasVisiveis(abas);
     setResFinanceiro(fin);
@@ -136,6 +131,7 @@ export function PermissoesProvider({ children }: { children: React.ReactNode }) 
     setVerHistorico(historico);
     setVerIndicadores(indicadores);
     setUnidadeRestrita(unidade);
+    setVerConsumoIA(consumoIA);
     setSimulandoComo(nome);
   }
 
@@ -149,6 +145,7 @@ export function PermissoesProvider({ children }: { children: React.ReactNode }) 
       setVerHistorico(p.historico);
       setVerIndicadores(p.indicadores);
       setUnidadeRestrita(p.unidade);
+      setVerConsumoIA(p.consumoIA);
     } else {
       setAbasVisiveis(TODAS_ABAS);
       setResFinanceiro(true);
@@ -156,6 +153,7 @@ export function PermissoesProvider({ children }: { children: React.ReactNode }) 
       setVerHistorico(true);
       setVerIndicadores(true);
       setUnidadeRestrita(null);
+      setVerConsumoIA(true);
     }
   }
 
@@ -164,7 +162,7 @@ export function PermissoesProvider({ children }: { children: React.ReactNode }) 
       usuarioLogado,
       abasVisiveis, resumoFinanceiro, resumoCompras,
       verHistoricoFaturamento, verIndicadoresSensiveis,
-      unidadeRestrita, simulandoComo,
+      unidadeRestrita, verConsumoIA, simulandoComo,
       setPermissoes, resetarAdmin,
     }}>
       {children}

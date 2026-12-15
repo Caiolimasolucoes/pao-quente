@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { podeVerConsumoIA } from '@/lib/permissoes';
 
 const emailNormalizado = (e: string) => e.trim().toLowerCase();
 
@@ -33,14 +34,15 @@ export async function GET() {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   // Mapa userId → abas_permitidas salvas no user_metadata
-  const metaMap: Record<string, string[] | null> = {};
+  const metaMap: Record<string, Record<string, unknown>> = {};
   for (const u of authList?.users ?? []) {
-    metaMap[u.id] = u.user_metadata?.abas_permitidas ?? null;
+    metaMap[u.id] = u.user_metadata ?? {};
   }
 
   const resultado = (perfis ?? []).map(p => ({
     ...p,
-    abas_permitidas: metaMap[p.id] ?? null,
+    abas_permitidas: metaMap[p.id]?.abas_permitidas ?? null,
+    ver_consumo_ia: podeVerConsumoIA(p.perfil, metaMap[p.id]),
   }));
 
   return NextResponse.json(resultado);
@@ -58,7 +60,7 @@ export async function POST(req: NextRequest) {
   const body = await req.json();
   const { nome, email, senha, perfil, ativo, unidade_restrita,
           ver_historico_faturamento, ver_indicadores_sensiveis,
-          abas_permitidas } = body;
+          abas_permitidas, ver_consumo_ia } = body;
 
   if (!nome?.trim()) return NextResponse.json({ error: 'Nome é obrigatório.' }, { status: 400 });
   if (!email?.trim()) return NextResponse.json({ error: 'E-mail é obrigatório.' }, { status: 400 });
@@ -82,7 +84,7 @@ export async function POST(req: NextRequest) {
     email: emailNorm,
     password: senha,
     email_confirm: true,
-    user_metadata: { abas_permitidas: abas_permitidas ?? null },
+    user_metadata: { abas_permitidas: abas_permitidas ?? null, ver_consumo_ia: ver_consumo_ia === true },
   });
 
   let userId: string;
@@ -109,7 +111,7 @@ export async function POST(req: NextRequest) {
     userId = existing.id;
     await supabaseAdmin.auth.admin.updateUserById(userId, {
       password: senha,
-      user_metadata: { abas_permitidas: abas_permitidas ?? null },
+      user_metadata: { abas_permitidas: abas_permitidas ?? null, ver_consumo_ia: ver_consumo_ia === true },
     });
   } else {
     userId = authData.user.id;
@@ -133,7 +135,7 @@ export async function PUT(req: NextRequest) {
   const body = await req.json();
   const { id, nome, email, perfil, ativo, unidade_restrita,
           ver_historico_faturamento, ver_indicadores_sensiveis,
-          abas_permitidas } = body;
+          abas_permitidas, ver_consumo_ia } = body;
 
   if (!id) return NextResponse.json({ error: 'ID obrigatório.' }, { status: 400 });
 
@@ -152,11 +154,13 @@ export async function PUT(req: NextRequest) {
   if (!updated || updated.length === 0)
     return NextResponse.json({ error: 'Usuário não encontrado.' }, { status: 404 });
 
-  // Salva abas_permitidas nos metadados do auth user
-  if (abas_permitidas !== undefined) {
-    await supabaseAdmin.auth.admin.updateUserById(id, {
-      user_metadata: { abas_permitidas },
-    });
+  // Salva abas_permitidas e a permissão de ver gastos da IA nos metadados do auth user
+  const meta: Record<string, unknown> = {};
+  if (abas_permitidas !== undefined) meta.abas_permitidas = abas_permitidas;
+  if (typeof ver_consumo_ia === 'boolean') meta.ver_consumo_ia = ver_consumo_ia;
+  if (Object.keys(meta).length) {
+    const { error: metaError } = await supabaseAdmin.auth.admin.updateUserById(id, { user_metadata: meta });
+    if (metaError) return NextResponse.json({ error: metaError.message }, { status: 500 });
   }
 
   return NextResponse.json({ ok: true, data: updated[0] });

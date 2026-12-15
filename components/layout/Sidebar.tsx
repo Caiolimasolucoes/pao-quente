@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
@@ -10,6 +11,7 @@ import {
 import { usePermissoes } from '@/contexts/PermissoesContext';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { createClient } from '@/lib/supabase/client';
+import { abaDoCaminho, paginaInicial } from '@/lib/permissoes';
 
 export const navItems = [
   { href: '/dashboard',             label: 'Resumo',                icon: LayoutDashboard, exact: true },
@@ -28,6 +30,15 @@ export default function Sidebar() {
   const router = useRouter();
   const { usuarioLogado, abasVisiveis, simulandoComo, resetarAdmin } = usePermissoes();
   const { open, close } = useSidebar();
+
+  // Reforço do bloqueio do servidor (proxy.ts): aba não liberada → tela inicial do usuário.
+  // Também vale ao simular o acesso de um colaborador.
+  useEffect(() => {
+    if (!usuarioLogado && !simulandoComo) return; // permissões ainda não carregadas
+    const aba = abaDoCaminho(pathname);
+    const inicio = paginaInicial(abasVisiveis);
+    if (aba && inicio && !abasVisiveis.includes(aba)) router.replace(inicio);
+  }, [pathname, abasVisiveis, usuarioLogado, simulandoComo, router]);
 
   async function handleLogout() {
     const supabase = createClient();
