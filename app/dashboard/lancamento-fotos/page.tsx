@@ -126,7 +126,7 @@ function bloqueios(l: Lancamento): string[] {
   if (l.tipo === 'compra') {
     if (!dataValida(l.data)) b.push('data da nota');
     if (!(l.valor_total > 0)) b.push('total da nota');
-    if (l.boletos.length === 0) b.push('boleto/pagamento');
+    if (l.boletos.length === 0 && !l.complementoDe) b.push('boleto/pagamento');
     for (const x of l.boletos) {
       if (!dataValida(x.vencimento)) b.push('vencimento do boleto');
       if (!(x.valor > 0)) b.push('valor do boleto');
@@ -923,12 +923,18 @@ function CartaoLancamento({
     titulo = `Faturamento ${fmtData(l.data)} · ${formatCurrency(l.valor)}`;
   } else if (l.tipo === 'compra') {
     const nFoto = l.boletos.filter(b => b.origem === 'foto').length;
-    const rotulo = nFoto > 0 ? `NOTA + ${nFoto} BOLETO${nFoto > 1 ? 'S' : ''}`
+    const nNotas = 1 + (l.notas_extras?.length ?? 0);
+    const rotulo = l.complementoDe ? 'FOLHA NOVA → NOTA JÁ LANÇADA'
+      : nNotas > 1 ? `${nNotas} NOTAS + ${nFoto || l.boletos.length} BOLETO${(nFoto || l.boletos.length) > 1 ? 'S' : ''}`
+      : nFoto > 0 ? `NOTA${(l.folhas ?? 1) > 1 ? ` (${l.folhas} FOLHAS)` : ''} + ${nFoto} BOLETO${nFoto > 1 ? 'S' : ''}`
       : l.boletos.some(b => b.existente && !b.ignorarExistente) ? 'NOTA + BOLETO JÁ LANÇADO'
       : l.boletos[0]?.origem === 'duplicata' ? `NOTA · ${l.boletos.length} PARCELA${l.boletos.length > 1 ? 'S' : ''} (SEM FOTO DO BOLETO)`
       : 'NOTA · PAGA À VISTA';
     selo = <span className="text-[11px] font-semibold text-red-700 bg-red-100 px-2 py-0.5 rounded">{rotulo}</span>;
-    titulo = `${l.fornecedor || 'Sem fornecedor'}${l.numero_nota ? ` · NF ${l.numero_nota}` : ''} · ${formatCurrency(l.valor_total)}`;
+    const nfs = [l.numero_nota, ...(l.notas_extras ?? [])].filter(Boolean).join(' + ');
+    titulo = l.complementoDe
+      ? `${l.fornecedor || 'Sem fornecedor'}${nfs ? ` · NF ${nfs}` : ''} · +${l.itens.length} produto${l.itens.length > 1 ? 's' : ''} (${formatCurrency(somaItens(l.itens))})`
+      : `${l.fornecedor || 'Sem fornecedor'}${nfs ? ` · NF ${nfs}` : ''} · ${formatCurrency(l.valor_total)}`;
   } else {
     const completa = l.boleto.existente && !l.boleto.ignorarExistente;
     selo = <span className="text-[11px] font-semibold text-purple-700 bg-purple-100 px-2 py-0.5 rounded">{completa ? 'BOLETO → COMPLETA NOTA JÁ LANÇADA' : 'BOLETO (SEM NOTA)'}</span>;
@@ -1249,6 +1255,21 @@ function EdicaoCompra({ l, categorias, onMudar, onSeparar }: {
         <p className="text-xs text-gray-500">Categoria fora de insumos: os {l.itens.length} produtos lidos não vão para Compras, só o boleto.</p>
       )}
 
+      {l.complementoDe ? (
+        <div className="space-y-2 pt-2 border-t border-gray-100">
+          <p className="text-xs text-gray-600">Estes produtos entram na nota já lançada ({l.complementoDe.descricao}). Nenhum boleto novo será criado{l.boletos.some(b => !b.existente) ? ', exceto os boletos abaixo que ainda não estão no sistema' : ''}.</p>
+          {l.boletos.map(b => (
+            <LinhaBoleto
+              key={b.id}
+              b={b}
+              podeSeparar={false}
+              onSeparar={() => {}}
+              onMudar={patch => mudar(c => ({ boletos: c.boletos.map(x => (x.id === b.id ? { ...x, ...patch } : x)) }))}
+            />
+          ))}
+        </div>
+      ) : (
+      <>
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100">
         <span className="text-xs text-gray-500">
           Total da nota
@@ -1279,6 +1300,8 @@ function EdicaoCompra({ l, categorias, onMudar, onSeparar }: {
           />
         ))}
       </div>
+      </>
+      )}
     </>
   );
 }

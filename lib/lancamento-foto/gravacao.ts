@@ -2,7 +2,7 @@
 import { createClient } from '@/lib/supabase/client';
 import type { FormaPagamento } from '@/contexts/FormasPagamentoContext';
 import {
-  CATEGORIA_INSUMOS, arred, mesmoFornecedor, novoId,
+  CATEGORIA_INSUMOS, arred, itensNaoRepetidos, mesmoFornecedor, novoId, numerosDaNota,
   type BoletoLanc, type LancBoleto, type LancCompra, type Lancamento,
 } from './conferencia';
 
@@ -25,6 +25,26 @@ interface BoletoBanco {
 }
 
 const TOL = 0.05;
+
+interface CompraBanco {
+  nota_id: string | null;
+  fornecedor: string | null;
+  numero_nota: string | null;
+  produto: string | null;
+  quantidade: number | null;
+  valor_total: number;
+}
+
+// Desfaz a marca de "folha de nota já lançada" para conferir de novo do zero.
+function restaurarComplemento(l: LancCompra): LancCompra {
+  if (!l.complementoDe) return l;
+  return {
+    ...l,
+    itens: [...l.itens, ...l.complementoDe.itensRemovidos],
+    boletos: [...l.boletos.map(b => ({ ...b, existente: null })), ...l.complementoDe.boletosRemovidos],
+    complementoDe: null,
+  };
+}
 
 function fmtData(d: string) {
   return d ? d.split('-').reverse().join('/') : '';
@@ -116,6 +136,45 @@ export async function verificarNoBanco(lancs: Lancamento[], unidadeId: string): 
     for (const b of data ?? []) codigosNoBanco.set(b.codigo_barras as string, `${b.fornecedor} (venc. ${fmtData(b.vencimento as string)})`);
   }
 
+  // Notas já lançadas com o mesmo número (procura nos produtos, que guardam o número de cada nota).
+  const numerosLeva = [...new Set(pendentes.flatMap(l => (l.tipo === 'compra' ? numerosDaNota(l) : [])))];
+  const comprasPorNota = new Map<string, CompraBanco[]>();
+  const boletosPorNota = new Map<string, BoletoBanco[]>();
+  if (numerosLeva.length) {
+    const { data, error } = await supabase
+      .from('compras')
+      .select('nota_id, fornecedor, numero_nota, produto, quantidade, valor_total')
+      .eq('unidade_id', unidadeId)
+      .in('numero_nota', numerosLeva);
+    if (error) throw new Error(`Não foi possível conferir as notas já lançadas: ${error.message}`);
+    for (const c of (data ?? []) as CompraBanco[]) {
+      if (!c.nota_id) continue;
+      comprasPorNota.set(c.nota_id, [...(comprasPorNota.get(c.nota_id) ?? []), c]);
+    }
+    const ids = [...comprasPorNota.keys()];
+    if (ids.length) {
+      const { data: bs } = await supabase
+        .from('boletos')
+        .select('id, fornecedor, fornecedor_cnpj, valor, vencimento, status, codigo_barras, nota_id, numero_nota, vinculado_compra')
+        .in('nota_id', ids);
+      for (const b of (bs ?? []) as BoletoBanco[]) boletosPorNota.set(b.nota_id!, [...(boletosPorNota.get(b.nota_id!) ?? []), b]);
+    }
+  }
+
+  // Nota já lançada (mesmo fornecedor e um dos números desta nota), a que tem mais produtos.
+  const notaNoBanco = (l: LancCompra) => {
+    const nums = numerosDaNota(l);
+    let melhor: { notaId: string; itens: CompraBanco[]; boletos: BoletoBanco[] } | null = null;
+    for (const [notaId, itens] of comprasPorNota) {
+      if (!itens.some(i => i.numero_nota && nums.includes(i.numero_nota))) continue;
+      const boletos = boletosPorNota.get(notaId) ?? [];
+      const mesmo = boletos.some(b => mesmoFornecedor(comoFornecedor(b), l))
+        || itens.some(i => mesmoFornecedor({ fornecedor: i.fornecedor ?? '' }, { fornecedor: l.fornecedor }));
+      if (mesmo && (!melhor || itens.length > melhor.itens.length)) melhor = { notaId, itens, boletos };
+    }
+    return melhor;
+  };
+
   const usados = new Set<string>();
   const codigosNaLeva = new Map<string, string>();
   const notasNaLeva = new Map<string, string>();
@@ -127,18 +186,59 @@ export async function verificarNoBanco(lancs: Lancamento[], unidadeId: string): 
     else codigosNaLeva.set(b.codigo, lancId);
   };
 
-  const resultado = lancs.map((l): Lancamento => {
+  const resultado = lancs.map(x => (x.tipo === 'compra' && !x.salvo ? restaurarComplemento(x) : x)).map((l): Lancamento => {
     if (l.salvo || l.tipo === 'faturamento') return l;
 
     if (l.tipo === 'compra') {
+      const nums = numerosDaNota(l);
+
+      // Nota com este número já está no sistema: se esta foto traz produtos que ainda não estão lá,
+      // é outra folha da mesma nota — os produtos novos entram nela, sem boleto novo.
+      const noBanco = nums.length ? notaNoBanco(l) : null;
+      if (noBanco) {
+        const novos = itensNaoRepetidos(l.itens, noBanco.itens);
+        const desc = noBanco.boletos[0] ? descricao(noBanco.boletos[0]) : `${l.fornecedor} · NF ${nums.join('/')}`;
+        if (l.itens.length === 0 || novos.length === 0) {
+          avisar(l.id, `A nota nº ${nums.join('/')} deste fornecedor já foi lançada com estes produtos (${desc}).`, true);
+          return l;
+        }
+        const ficam: BoletoLanc[] = [];
+        const saem: BoletoLanc[] = [];
+        for (const b of l.boletos) {
+          if (b.origem !== 'foto' || (b.codigo && codigosNoBanco.has(b.codigo))) { saem.push(b); continue; }
+          const semCodigo = noBanco.boletos.find(x =>
+            !usados.has(x.id) && !x.codigo_barras && Math.abs(Number(x.valor) - b.valor) <= TOL);
+          if (semCodigo) usados.add(semCodigo.id);
+          ficam.push(semCodigo ? { ...b, existente: { id: semCodigo.id, descricao: descricao(semCodigo) } } : b);
+        }
+        for (const b of ficam) if (!b.existente) conferirCodigo(l.id, b);
+        const somaBoletos = noBanco.boletos.reduce((s, x) => s + Number(x.valor), 0) + ficam.filter(b => !b.existente).reduce((s, b) => s + b.valor, 0);
+        const somaProdutos = noBanco.itens.reduce((s, x) => s + Number(x.valor_total), 0) + novos.reduce((s, i) => s + i.valor_total, 0);
+        const removidosItens = itensNaoRepetidos(l.itens, novos);
+        avisar(l.id, `A nota nº ${nums.join('/')} já está no sistema com ${noBanco.itens.length} produtos (${desc}). Esta foto é outra folha: ${novos.length} produto${novos.length > 1 ? 's' : ''} novo${novos.length > 1 ? 's' : ''} ${novos.length > 1 ? 'serão acrescentados' : 'será acrescentado'} na mesma nota, sem criar boleto novo.`
+          + (removidosItens.length ? ` ${removidosItens.length} produto${removidosItens.length > 1 ? 's' : ''} desta foto já estava${removidosItens.length > 1 ? 'm' : ''} lançado${removidosItens.length > 1 ? 's' : ''} e ficou de fora.` : ''));
+        if (Math.abs(somaBoletos - somaProdutos) > TOL) {
+          avisar(l.id, `Depois de juntar, os produtos da nota somam ${fmtReal(somaProdutos)} e os boletos ${fmtReal(somaBoletos)} — confira o valor do boleto em Gestão de Boletos.`);
+        }
+        return {
+          ...l,
+          itens: novos,
+          boletos: ficam,
+          complementoDe: { notaId: noBanco.notaId, descricao: desc, itensRemovidos: removidosItens, boletosRemovidos: saem },
+        };
+      }
+
       for (const b of l.boletos) conferirCodigo(l.id, b);
 
-      if (l.numero_nota.length >= 3) {
-        const jaLancada = doBanco.find(b => b.numero_nota === l.numero_nota && mesmoFornecedor(comoFornecedor(b), l));
-        if (jaLancada) avisar(l.id, `A nota nº ${l.numero_nota} deste fornecedor já foi lançada (${descricao(jaLancada)}).`, true);
-        const chave = `${l.cnpj || l.fornecedor.toLowerCase()}|${l.numero_nota}`;
-        if (notasNaLeva.has(chave) && notasNaLeva.get(chave) !== l.id) avisar(l.id, 'A mesma nota aparece em outro lançamento desta leva (foto repetida?).', true);
-        else notasNaLeva.set(chave, l.id);
+      if (nums.length) {
+        // Nota sem produtos (fora de insumos): confere pelo número gravado no boleto.
+        const jaLancada = doBanco.find(b => b.numero_nota && b.numero_nota.split('/').some(n => nums.includes(n)) && mesmoFornecedor(comoFornecedor(b), l));
+        if (jaLancada) avisar(l.id, `A nota nº ${nums.join('/')} deste fornecedor já foi lançada (${descricao(jaLancada)}).`, true);
+        for (const n of nums) {
+          const chave = `${l.cnpj || l.fornecedor.toLowerCase()}|${n}`;
+          if (notasNaLeva.has(chave) && notasNaLeva.get(chave) !== l.id) avisar(l.id, 'A mesma nota aparece em outro lançamento desta leva (foto repetida?).', true);
+          else notasNaLeva.set(chave, l.id);
+        }
       }
       const parecida = doBanco.find(b =>
         b.vinculado_compra && b.vencimento === l.data && Math.abs(Number(b.valor) - l.valor_total) <= TOL
@@ -218,7 +318,9 @@ async function desfazer(compras: string[], boletos: string[]) {
 async function gravarCompra(l: LancCompra, unidadeId: string): Promise<ResultadoGravacao> {
   const supabase = createClient();
   const fornecedor = l.fornecedor.trim() || '-';
-  const notaId = novoId('nf');
+  const complemento = l.complementoDe ?? null;
+  const notaId = complemento?.notaId ?? novoId('nf');
+  const numeroNota = [l.numero_nota, ...(l.notas_extras ?? [])].filter(Boolean).join('/') || null;
   const ehInsumo = l.categoria_boleto === CATEGORIA_INSUMOS && l.itens.length > 0;
   const comprasIds: string[] = [];
   const boletosIds: string[] = [];
@@ -241,7 +343,7 @@ async function gravarCompra(l: LancCompra, unidadeId: string): Promise<Resultado
           valor_unitario: item.valor_unitario,
           valor_total: arred(item.valor_total),
           nota_id: notaId,
-          numero_nota: l.numero_nota || null,
+          numero_nota: item.numero_nota || l.numero_nota || null,
           ajuste_automatico: item.ajuste,
         };
       });
@@ -266,7 +368,7 @@ async function gravarCompra(l: LancCompra, unidadeId: string): Promise<Resultado
           vinculado_compra: ehInsumo,
           codigo_barras: b.codigo || null,
           nota_id: notaId,
-          numero_nota: l.numero_nota || null,
+          numero_nota: numeroNota,
           fornecedor_cnpj: l.cnpj || null,
           ...camposPagamento(b),
         };
@@ -277,9 +379,21 @@ async function gravarCompra(l: LancCompra, unidadeId: string): Promise<Resultado
     }
 
     for (const b of l.boletos.filter(x => x.existente && !x.ignorarExistente)) {
+      // Folha nova de nota já lançada: completa o boleto dela que estava sem código.
+      if (complemento) {
+        const { error } = await supabase.from('boletos').update({
+          codigo_barras: b.codigo || null,
+          valor: arred(b.valor),
+          vencimento: b.vencimento,
+          ...camposPagamento(b),
+        }).eq('id', b.existente!.id);
+        if (error) throw new Error(mensagemBanco(error, `Boleto de ${fornecedor}`));
+        r.boletosCompletados++;
+        continue;
+      }
       const { error } = await supabase.from('boletos').update({
         nota_id: notaId,
-        numero_nota: l.numero_nota || null,
+        numero_nota: numeroNota,
         vinculado_compra: ehInsumo,
         categoria: l.categoria_boleto,
         sub_categoria: l.sub_categoria || null,

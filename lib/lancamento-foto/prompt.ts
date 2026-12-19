@@ -46,7 +46,7 @@ Primeiro identifique o DOCUMENTO da foto:
 - "outro": anotação manuscrita, comprovante de pagamento a pessoa, recibo simples sem produtos.
 
 Campos comuns:
-- fornecedor: nome da empresa emitente (na nota) ou do BENEFICIÁRIO/cedente (no boleto). Nunca use "Pão Quente" (é o cliente).
+- fornecedor: nome da empresa emitente (na nota) ou do BENEFICIÁRIO/cedente (no boleto). Nunca use o cliente: "Pão Quente", "Day Mara Panificadora", "Taborga e Silva Panificadora" ou o CNPJ 55.367.466 (aparecem como destinatário/pagador).
 - cnpj: CNPJ/CPF do fornecedor/beneficiário, só números ("" se não aparecer).
 - categoria_boleto e sub_categoria, escolhendo EXATAMENTE uma destas:
 ${listaBoleto}
@@ -54,7 +54,8 @@ ${listaBoleto}
 
 Para "nota":
 - data: data de EMISSÃO (YYYY-MM-DD).
-- numero_nota: número da NF (só números, sem zeros à esquerda).
+- numero_nota: número da NF (só números, sem zeros à esquerda; não é a série nem a chave de acesso).
+- Nota com mais de uma folha (ex.: "Folha 1/2", "fl. 2/2"): cada foto é uma folha da MESMA nota. Leia o numero_nota em todas as folhas; em "itens" liste só os produtos da folha fotografada; valor_total e duplicatas só se estiverem impressos nesta folha (senão valor_total null e duplicatas []).
 - itens: somente se a categoria for "Compra de Insumos". Para CADA produto: produto, quantidade, unidade (KG/L/UN/DZ/CX/PC/FD/PCT), valor_unitario, valor_total e categoria (uma de: ${CATEGORIAS_COMPRA}).
   COPIE os números EXATAMENTE como estão impressos na linha do produto (colunas QTD/QUANT, VL. UNIT e VL. TOTAL). Não calcule nem arredonde; se um número estiver ilegível use null. Leia TODOS os itens, inclusive os de outras páginas/colunas visíveis.
   Para outras categorias, "itens" deve ser [].

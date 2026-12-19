@@ -17,6 +17,8 @@ export interface ItemNota {
   ajuste: string | null;
   ajusteCampo: 'quantidade' | 'valor_unitario' | 'valor_total' | null;
   conferir: boolean;
+  // Número da nota de origem quando várias notas foram juntadas num lançamento só.
+  numero_nota?: string;
 }
 
 export interface BoletoLanc {
@@ -58,6 +60,19 @@ export interface LancCompra extends Base {
   itens: ItemNota[];
   valor_total: number;
   boletos: BoletoLanc[];
+  // Outras notas do mesmo fornecedor pagas no(s) mesmo(s) boleto(s) deste lançamento.
+  notas_extras?: string[];
+  // Quantas fotos/folhas da mesma nota foram juntadas.
+  folhas?: number;
+  // Avisos de como as fotos foram juntadas (mostrados na revisão).
+  avisosMontagem?: string[];
+  // Folha nova de uma nota que já está no sistema: só os produtos novos entram, ligados à nota existente.
+  complementoDe?: {
+    notaId: string;
+    descricao: string;
+    itensRemovidos: ItemNota[];
+    boletosRemovidos: BoletoLanc[];
+  } | null;
 }
 
 export interface LancBoleto extends Base {
@@ -204,6 +219,50 @@ export function somaItens(itens: ItemNota[]) {
   return arred(itens.reduce((s, i) => s + Number(i.valor_total || 0), 0));
 }
 
+// Identifica uma linha de produto pela quantidade e pelo total (o nome pode ter sido lido ou editado diferente).
+export function chaveItem(i: { quantidade: number | string | null; valor_total: number | string | null }) {
+  const q = Number(i.quantidade ?? 0);
+  return `${Math.round(q * 1000) / 1000}|${arred(Number(i.valor_total ?? 0)).toFixed(2)}`;
+}
+
+type LinhaComparavel = { produto?: string | null; quantidade: number | string | null; valor_total: number | string | null };
+
+function chaveComNome(i: LinhaComparavel) {
+  return `${semAcento(String(i.produto ?? '').toLowerCase()).replace(/[^a-z0-9]/g, '')}|${chaveItem(i)}`;
+}
+
+// Itens de `novos` sem par em `existentes` pela chave (conta repetições: 2 linhas iguais só casam com 2).
+function semPar<T extends LinhaComparavel>(novos: T[], existentes: LinhaComparavel[], chave: (i: LinhaComparavel) => string): T[] {
+  const saldo = new Map<string, number>();
+  for (const e of existentes) saldo.set(chave(e), (saldo.get(chave(e)) ?? 0) + 1);
+  return novos.filter(n => {
+    const k = chave(n);
+    const q = saldo.get(k) ?? 0;
+    if (q > 0) { saldo.set(k, q - 1); return false; }
+    return true;
+  });
+}
+
+// Produtos de uma foto que ainda não estão em `existentes` (outra folha da mesma nota ou foto repetida).
+// - Todas as linhas batem em quantidade e total com as existentes → foto repetida: nada novo.
+// - Nenhuma linha bate pelo nome → outra folha: tudo novo (produtos diferentes podem ter o mesmo preço).
+// - Parte bate pelo nome → mesma folha lida/editada um pouco diferente: o resto casa por quantidade e total.
+export function itensNaoRepetidos<T extends LinhaComparavel>(novos: T[], existentes: LinhaComparavel[]): T[] {
+  if (novos.length === 0) return [];
+  if (semPar(novos, existentes, chaveItem).length === 0) return [];
+  const porNome = semPar(novos, existentes, chaveComNome);
+  if (porNome.length === novos.length) return novos;
+  return semPar(porNome, existentes, chaveItem);
+}
+
+// Todos os números de nota de um lançamento (a principal e as juntadas).
+export function numerosDaNota(l: Pick<LancCompra, 'numero_nota' | 'notas_extras'>) {
+  return [l.numero_nota, ...(l.notas_extras ?? [])].filter(n => n.length >= 3);
+}
+
+// CNPJ da própria padaria (Day Mara / Taborga e Silva / Pão Quente) — nunca é fornecedor.
+const CNPJ_PROPRIO = '55367466';
+
 const PALAVRAS_IGNORADAS = new Set([
   'ltda', 'me', 'epp', 'sa', 's/a', 's.a', 'eireli', 'cia', 'de', 'da', 'do', 'das', 'dos', 'e', 'com', 'comercio',
   'comercial', 'industria', 'ind', 'distribuidora', 'dist', 'alimentos', 'produtos', 'prod', 'atacado', 'atacadista',
@@ -287,10 +346,34 @@ export function boletoDaFoto(fotoId: string, r: RespostaIA): BoletoLanc {
   };
 }
 
-function boletosSemFoto(compra: LancCompra, duplicatas: RespostaIA['duplicatas']): BoletoLanc[] {
-  const parcelas = (duplicatas ?? [])
-    .map(d => ({ vencimento: d.vencimento ?? '', valor: num(d.valor) ?? 0 }))
+interface Parcela {
+  vencimento: string;
+  valor: number;
+}
+
+function parcelasDe(duplicatas: RespostaIA['duplicatas']): Parcela[] {
+  return (duplicatas ?? [])
+    .map(d => ({ vencimento: d.vencimento ?? '', valor: arred(num(d.valor) ?? 0) }))
     .filter(d => d.vencimento && d.valor > 0);
+}
+
+// Mesma parcela lida em duas folhas da mesma nota conta uma vez só.
+function unirParcelas(a: Parcela[], b: Parcela[]): Parcela[] {
+  const out = [...a];
+  for (const p of b) {
+    if (!out.some(x => x.vencimento === p.vencimento && Math.abs(x.valor - p.valor) <= 0.05)) out.push(p);
+  }
+  return out;
+}
+
+// Notas diferentes pagas juntas: o fornecedor cobra por data, então as parcelas do mesmo dia somam.
+function somarParcelasPorData(listas: Parcela[][]): Parcela[] {
+  const porData = new Map<string, number>();
+  for (const p of listas.flat()) porData.set(p.vencimento, arred((porData.get(p.vencimento) ?? 0) + p.valor));
+  return [...porData.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([vencimento, valor]) => ({ vencimento, valor }));
+}
+
+function boletosSemFoto(compra: LancCompra, parcelas: Parcela[]): BoletoLanc[] {
   if (parcelas.length > 0) {
     return parcelas.map(p => ({
       id: novoId('bl'), fotoId: null, origem: 'duplicata' as const, codigo: '', valor: arred(p.valor),
@@ -303,15 +386,140 @@ function boletosSemFoto(compra: LancCompra, duplicatas: RespostaIA['duplicatas']
   }];
 }
 
-// Monta os lançamentos de revisão a partir das fotos lidas: junta cada boleto com a nota do mesmo
-// fornecedor (CNPJ ou nome) e mesmo valor / parcela / número de nota.
+interface CompraMontada {
+  lanc: LancCompra;
+  parcelas: Parcela[];
+}
+
+function avisarMontagem(l: LancCompra, texto: string) {
+  l.avisosMontagem = [...(l.avisosMontagem ?? []), texto];
+}
+
+function menorData(a: string, b: string) {
+  if (!a) return b;
+  if (!b) return a;
+  return a < b ? a : b;
+}
+
+// Várias fotos com o MESMO número de nota e o mesmo fornecedor são folhas (ou fotos repetidas) da mesma nota:
+// viram um lançamento só, com os produtos de todas as folhas e um único conjunto de boletos.
+function juntarFolhas(compras: CompraMontada[], removidos: Set<string>): CompraMontada[] {
+  const out: CompraMontada[] = [];
+  for (const c of compras) {
+    const alvo = c.lanc.numero_nota.length >= 3
+      ? out.find(o => o.lanc.numero_nota === c.lanc.numero_nota && mesmoFornecedor(o.lanc, c.lanc))
+      : undefined;
+    if (!alvo) {
+      out.push(c);
+      continue;
+    }
+    const a = alvo.lanc;
+    const b = c.lanc;
+    const novos = itensNaoRepetidos(b.itens, a.itens);
+    a.itens = [...a.itens, ...novos];
+    a.fotoIds = [...a.fotoIds, ...b.fotoIds];
+    a.data = menorData(a.data, b.data);
+    a.cnpj = a.cnpj || b.cnpj;
+    a.observacoes = [a.observacoes, b.observacoes].filter(Boolean).join(' · ');
+    // O total impresso costuma estar em uma folha só; a soma de todas as folhas também vale como total.
+    a.valor_total = arred(Math.max(a.valor_total, b.valor_total, somaItens(a.itens)));
+    alvo.parcelas = unirParcelas(alvo.parcelas, c.parcelas);
+    if (novos.length === 0 && b.itens.length > 0) {
+      avisarMontagem(a, 'Foto repetida da mesma nota: os produtos entraram uma vez só.');
+    } else {
+      a.folhas = (a.folhas ?? 1) + 1;
+    }
+    removidos.add(b.id);
+  }
+  for (const c of out) {
+    if ((c.lanc.folhas ?? 1) > 1) {
+      avisarMontagem(c.lanc, `Nota com ${c.lanc.folhas} folhas: os produtos de todas as folhas foram juntados num lançamento só (sem boleto repetido).`);
+    }
+  }
+  return out;
+}
+
+// Junta notas DIFERENTES do mesmo fornecedor num lançamento só (pagas pelo mesmo boleto).
+function agruparNotas(grupo: CompraMontada[], removidos: Set<string>): CompraMontada {
+  const [base, ...resto] = grupo;
+  const a = base.lanc;
+  const comNumero = (c: CompraMontada) => c.lanc.itens.map(i => ({ ...i, numero_nota: i.numero_nota || c.lanc.numero_nota }));
+  a.itens = grupo.flatMap(comNumero);
+  a.notas_extras = [...(a.notas_extras ?? []), ...resto.flatMap(c => numerosDaNota(c.lanc))]
+    .filter((n, i, arr) => n !== a.numero_nota && arr.indexOf(n) === i);
+  a.valor_total = arred(grupo.reduce((s, c) => s + c.lanc.valor_total, 0));
+  a.fotoIds = grupo.flatMap(c => c.lanc.fotoIds);
+  a.data = grupo.reduce((d, c) => menorData(d, c.lanc.data), a.data);
+  a.boletos = grupo.flatMap(c => c.lanc.boletos);
+  a.observacoes = grupo.map(c => c.lanc.observacoes).filter(Boolean).join(' · ');
+  a.avisosMontagem = [...new Set(grupo.flatMap(c => c.lanc.avisosMontagem ?? []))];
+  base.parcelas = somarParcelasPorData(grupo.map(c => c.parcelas));
+  for (const c of resto) removidos.add(c.lanc.id);
+  const nums = numerosDaNota(a);
+  avisarMontagem(a, `Notas ${nums.join(' e ')} do mesmo fornecedor pagas no mesmo boleto: juntadas num lançamento só, com os produtos ligados a esse boleto.`);
+  return base;
+}
+
+function pontuarNota(c: CompraMontada, boleto: BoletoLanc, docBoleto: { fornecedor: string; cnpj?: string | null }, numDoc: string) {
+  const { lanc, parcelas } = c;
+  const jaUsado = lanc.boletos.reduce((s, x) => s + x.valor, 0);
+  if (jaUsado + boleto.valor > lanc.valor_total + 0.05) return 0;
+  const porValor = Math.abs(boleto.valor - lanc.valor_total) <= 0.05;
+  const parcelaMesmoDia = parcelas.some(p => p.vencimento === boleto.vencimento && Math.abs(p.valor - boleto.valor) <= 0.05);
+  const porParcela = parcelaMesmoDia || parcelas.some(p => Math.abs(p.valor - boleto.valor) <= 0.05);
+  const porNumero = numDoc.length >= 3 && numerosDaNota(lanc).some(n => numDoc.includes(n) || n.includes(numDoc));
+  if (mesmoFornecedor(docBoleto, lanc)) {
+    if (!porValor && !porParcela && !porNumero) return 0;
+  } else if (!(porNumero && (porValor || porParcela))) {
+    // Beneficiário diferente (banco/factoring): só junta se número da nota E valor baterem.
+    return 0;
+  }
+  return 1 + (porNumero ? 4 : 0) + (parcelaMesmoDia ? 3 : porParcela ? 2 : 0) + (porValor ? 2 : 0);
+}
+
+// Escolhe a nota que mais combina com o boleto (número da nota > parcela do mesmo dia > valor).
+function melhorNota(compras: CompraMontada[], boleto: BoletoLanc, docBoleto: { fornecedor: string; cnpj?: string | null }, numDoc: string) {
+  let melhor: CompraMontada | null = null;
+  let pontos = 0;
+  for (const c of compras) {
+    const p = pontuarNota(c, boleto, docBoleto, numDoc);
+    if (p > pontos) { melhor = c; pontos = p; }
+  }
+  return melhor;
+}
+
+// Boleto que não fecha com nenhuma nota sozinha: procura 2+ notas do mesmo fornecedor (ainda sem boleto)
+// cujo total — ou cujas parcelas do mesmo vencimento — somam o valor do boleto.
+function acharGrupoDeNotas(compras: CompraMontada[], boleto: BoletoLanc, docBoleto: { fornecedor: string; cnpj?: string | null }) {
+  const cands = compras.filter(c =>
+    !c.lanc.boletos.some(b => b.origem === 'foto') && c.lanc.valor_total > 0 && mesmoFornecedor(docBoleto, c.lanc));
+  if (cands.length < 2 || cands.length > 10) return null;
+  const formas: ((c: CompraMontada) => number | null)[] = [
+    c => c.lanc.valor_total,
+    c => c.parcelas.find(p => p.vencimento === boleto.vencimento)?.valor ?? null,
+  ];
+  for (const valorDe of formas) {
+    const valores = cands.map(valorDe);
+    for (let mask = 1; mask < 1 << cands.length; mask++) {
+      const idx = cands.map((_, i) => i).filter(i => mask & (1 << i));
+      if (idx.length < 2 || idx.some(i => valores[i] == null)) continue;
+      const soma = idx.reduce((s, i) => s + (valores[i] as number), 0);
+      if (Math.abs(soma - boleto.valor) <= 0.05) return idx.map(i => cands[i]);
+    }
+  }
+  return null;
+}
+
+// Monta os lançamentos de revisão a partir das fotos lidas: junta folhas da mesma nota, depois cada boleto
+// com a nota do mesmo fornecedor (CNPJ ou nome) e mesmo valor / parcela / número de nota.
 export function montarLancamentos(fotos: FotoProcessada[], categorias: CategoriaBoleto[]): Lancamento[] {
   const lancs: Lancamento[] = [];
-  const compras: { lanc: LancCompra; duplicatas: RespostaIA['duplicatas'] }[] = [];
+  let compras: CompraMontada[] = [];
   const boletosSoltos: { fotoId: string; r: RespostaIA }[] = [];
+  const removidos = new Set<string>();
 
   for (const f of fotos) {
-    const r = f.resultado;
+    const r = { ...f.resultado };
     if (f.tipo === 'entrada' || r.tipo === 'faturamento') {
       const meios: Record<string, number> = {};
       for (const k of MEIOS_PADRAO) meios[k] = arred(num(r.meios?.[k]) ?? 0);
@@ -320,6 +528,12 @@ export function montarLancamentos(fotos: FotoProcessada[], categorias: Categoria
         observacoes: r.observacoes ?? '', data: r.data ?? '', valor: num(r.valor) ?? 0, meios,
       });
       continue;
+    }
+
+    // A IA às vezes troca fornecedor e cliente: o CNPJ da própria padaria nunca é do fornecedor.
+    if (soDigitos(r.cnpj).startsWith(CNPJ_PROPRIO)) {
+      r.cnpj = '';
+      r.observacoes = [r.observacoes, 'Atenção: o fornecedor lido parece ser a própria padaria — confira o nome do fornecedor.'].filter(Boolean).join(' · ');
     }
 
     if (r.documento === 'boleto') {
@@ -349,51 +563,69 @@ export function montarLancamentos(fotos: FotoProcessada[], categorias: Categoria
       sub_categoria: subcatValida(categorias, categoria, r.sub_categoria) || subcategoriaInsumos(itens, subs),
       itens, valor_total: arred(num(r.valor_total) ?? somaItens(itens)), boletos: [],
     };
-    compras.push({ lanc, duplicatas: r.duplicatas });
+    if (r.cnpj === '' && /própria padaria/.test(r.observacoes ?? '')) {
+      avisarMontagem(lanc, 'O fornecedor lido parece ser a própria padaria (Day Mara / Taborga / Pão Quente) — corrija o nome do fornecedor.');
+    }
+    compras.push({ lanc, parcelas: parcelasDe(r.duplicatas) });
     lancs.push(lanc);
   }
 
+  compras = juntarFolhas(compras, removidos);
+
+  // 1ª passada: cada boleto com a nota que mais combina.
+  const soltos: { fotoId: string; r: RespostaIA; boleto: BoletoLanc; doc: { fornecedor: string; cnpj?: string | null }; numDoc: string }[] = [];
+  const casar = (s: (typeof soltos)[number]) => {
+    const nota = melhorNota(compras, s.boleto, s.doc, s.numDoc);
+    if (!nota) return false;
+    nota.lanc.boletos.push(s.boleto);
+    nota.lanc.fotoIds.push(s.fotoId);
+    return true;
+  };
   for (const b of boletosSoltos) {
-    const boleto = boletoDaFoto(b.fotoId, b.r);
-    const docBoleto = { fornecedor: b.r.fornecedor ?? '', cnpj: b.r.cnpj };
-    const numDoc = numeroDoc(b.r.numero_documento);
-    const nota = compras.find(({ lanc, duplicatas }) => {
-      const jaUsado = lanc.boletos.reduce((s, x) => s + x.valor, 0);
-      if (jaUsado + boleto.valor > lanc.valor_total + 0.05) return false;
-      const porValor = Math.abs(boleto.valor - lanc.valor_total) <= 0.05;
-      const porParcela = (duplicatas ?? []).some(d => Math.abs((num(d.valor) ?? -1) - boleto.valor) <= 0.05);
-      const porNumero = lanc.numero_nota.length >= 3 && numDoc.length >= 3 && (numDoc.includes(lanc.numero_nota) || lanc.numero_nota.includes(numDoc));
-      if (mesmoFornecedor(docBoleto, lanc)) return porValor || porParcela || porNumero;
-      // Beneficiário diferente (banco/factoring): só junta se número da nota E valor baterem.
-      return porNumero && (porValor || porParcela);
-    });
-    if (nota) {
-      nota.lanc.boletos.push(boleto);
-      nota.lanc.fotoIds.push(b.fotoId);
-      continue;
-    }
-    const categoria = categoriaValida(categorias, b.r.categoria_boleto, CATEGORIA_INSUMOS);
+    const s = { fotoId: b.fotoId, r: b.r, boleto: boletoDaFoto(b.fotoId, b.r), doc: { fornecedor: b.r.fornecedor ?? '', cnpj: b.r.cnpj }, numDoc: numeroDoc(b.r.numero_documento) };
+    if (!casar(s)) soltos.push(s);
+  }
+
+  // 2ª passada: boleto único para várias notas do mesmo fornecedor (pedido que não coube numa nota só).
+  let restantes = soltos.filter(s => {
+    const grupo = acharGrupoDeNotas(compras, s.boleto, s.doc);
+    if (!grupo) return true;
+    const junto = agruparNotas(grupo, removidos);
+    compras = compras.filter(c => !grupo.includes(c) || c === junto);
+    junto.lanc.boletos.push(s.boleto);
+    junto.lanc.fotoIds.push(s.fotoId);
+    return false;
+  });
+  // 3ª passada: as outras parcelas do mesmo grupo agora fecham com as parcelas somadas por data.
+  restantes = restantes.filter(s => !casar(s));
+
+  for (const s of restantes) {
+    const categoria = categoriaValida(categorias, s.r.categoria_boleto, CATEGORIA_INSUMOS);
     lancs.push({
-      id: novoId('lb'), tipo: 'boleto', fotoIds: [b.fotoId], incluir: true, salvo: false, observacoes: b.r.observacoes ?? '',
-      fornecedor: b.r.fornecedor ?? '', cnpj: soDigitos(b.r.cnpj), numero_documento: numDoc,
-      categoria_boleto: categoria, sub_categoria: subcatValida(categorias, categoria, b.r.sub_categoria), boleto,
+      id: novoId('lb'), tipo: 'boleto', fotoIds: [s.fotoId], incluir: true, salvo: false, observacoes: s.r.observacoes ?? '',
+      fornecedor: s.r.fornecedor ?? '', cnpj: soDigitos(s.r.cnpj), numero_documento: s.numDoc,
+      categoria_boleto: categoria, sub_categoria: subcatValida(categorias, categoria, s.r.sub_categoria), boleto: s.boleto,
     });
   }
 
-  for (const { lanc, duplicatas } of compras) {
+  for (const { lanc, parcelas } of compras) {
     if (lanc.boletos.length > 0) {
       const somaBoletos = lanc.boletos.reduce((s, x) => s + x.valor, 0);
       if (somaBoletos < lanc.valor_total - 0.05) {
-        const faltantes = (duplicatas ?? []).filter(d =>
-          !lanc.boletos.some(x => Math.abs(x.valor - (num(d.valor) ?? -1)) <= 0.05));
+        const usados = new Set<string>();
+        const faltantes = parcelas.filter(p => {
+          const b = lanc.boletos.find(x => !usados.has(x.id) && Math.abs(x.valor - p.valor) <= 0.05);
+          if (b) { usados.add(b.id); return false; }
+          return true;
+        });
         lanc.boletos.push(...boletosSemFoto(lanc, faltantes).filter(x => x.origem === 'duplicata'));
       }
     } else {
-      lanc.boletos = boletosSemFoto(lanc, duplicatas);
+      lanc.boletos = boletosSemFoto(lanc, parcelas);
     }
   }
 
-  return lancs;
+  return lancs.filter(l => !removidos.has(l.id));
 }
 
 // Junta manualmente um boleto solto a uma nota (ou desfaz a junção).
@@ -448,6 +680,11 @@ export function alertasDoLancamento(l: Lancamento): string[] {
   }
 
   if (l.tipo === 'compra') {
+    alertas.push(...(l.avisosMontagem ?? []));
+    if (l.complementoDe) {
+      for (const b of l.boletos) alertas.push(...alertasDoBoleto(b));
+      return alertas;
+    }
     if (!(l.valor_total > 0)) alertas.push('Total da nota está zerado.');
     if (l.itens.length > 0) {
       const soma = somaItens(l.itens);
