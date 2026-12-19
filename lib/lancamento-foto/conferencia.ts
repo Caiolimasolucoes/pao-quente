@@ -260,8 +260,14 @@ export function numerosDaNota(l: Pick<LancCompra, 'numero_nota' | 'notas_extras'
   return [l.numero_nota, ...(l.notas_extras ?? [])].filter(n => n.length >= 3);
 }
 
-// CNPJ da própria padaria (Day Mara / Taborga e Silva / Pão Quente) — nunca é fornecedor.
+// A própria padaria aparece nas notas e boletos como cliente/pagador: Pão Quente, Day Mara Panificadora
+// (razão social antiga), Taborga e Silva Panificadora — sempre com o CNPJ 55.367.466. Nunca é fornecedor.
 const CNPJ_PROPRIO = '55367466';
+const NOME_PROPRIO = /day\s*mara|taborga|pao\s*quente/;
+
+export function ehPropriaPadaria(fornecedor: string | null | undefined, cnpj?: string | null) {
+  return soDigitos(cnpj).startsWith(CNPJ_PROPRIO) || NOME_PROPRIO.test(semAcento(String(fornecedor ?? '').toLowerCase()));
+}
 
 const PALAVRAS_IGNORADAS = new Set([
   'ltda', 'me', 'epp', 'sa', 's/a', 's.a', 'eireli', 'cia', 'de', 'da', 'do', 'das', 'dos', 'e', 'com', 'comercio',
@@ -530,10 +536,14 @@ export function montarLancamentos(fotos: FotoProcessada[], categorias: Categoria
       continue;
     }
 
-    // A IA às vezes troca fornecedor e cliente: o CNPJ da própria padaria nunca é do fornecedor.
-    if (soDigitos(r.cnpj).startsWith(CNPJ_PROPRIO)) {
+    // A IA às vezes troca fornecedor e cliente: a própria padaria nunca é fornecedor.
+    // Fica em branco (para não criar fornecedor errado) e é preenchido pelo boleto ou à mão na revisão.
+    if (r.tipo !== 'faturamento' && ehPropriaPadaria(r.fornecedor, r.cnpj)) {
+      r.fornecedor = '';
       r.cnpj = '';
-      r.observacoes = [r.observacoes, 'Atenção: o fornecedor lido parece ser a própria padaria — confira o nome do fornecedor.'].filter(Boolean).join(' · ');
+      r.observacoes = [r.observacoes, 'O fornecedor lido era a própria padaria (Pão Quente / Day Mara / Taborga) — informe o fornecedor certo.'].filter(Boolean).join(' · ');
+    } else if (soDigitos(r.cnpj).startsWith(CNPJ_PROPRIO)) {
+      r.cnpj = '';
     }
 
     if (r.documento === 'boleto') {
@@ -563,9 +573,6 @@ export function montarLancamentos(fotos: FotoProcessada[], categorias: Categoria
       sub_categoria: subcatValida(categorias, categoria, r.sub_categoria) || subcategoriaInsumos(itens, subs),
       itens, valor_total: arred(num(r.valor_total) ?? somaItens(itens)), boletos: [],
     };
-    if (r.cnpj === '' && /própria padaria/.test(r.observacoes ?? '')) {
-      avisarMontagem(lanc, 'O fornecedor lido parece ser a própria padaria (Day Mara / Taborga / Pão Quente) — corrija o nome do fornecedor.');
-    }
     compras.push({ lanc, parcelas: parcelasDe(r.duplicatas) });
     lancs.push(lanc);
   }
@@ -577,6 +584,11 @@ export function montarLancamentos(fotos: FotoProcessada[], categorias: Categoria
   const casar = (s: (typeof soltos)[number]) => {
     const nota = melhorNota(compras, s.boleto, s.doc, s.numDoc);
     if (!nota) return false;
+    // Nota com fornecedor em branco (lido como a própria padaria): usa o beneficiário do boleto.
+    if (!nota.lanc.fornecedor.trim() && s.doc.fornecedor.trim()) {
+      nota.lanc.fornecedor = s.doc.fornecedor;
+      nota.lanc.cnpj = nota.lanc.cnpj || soDigitos(s.doc.cnpj);
+    }
     nota.lanc.boletos.push(s.boleto);
     nota.lanc.fotoIds.push(s.fotoId);
     return true;

@@ -2,7 +2,7 @@
 import { createClient } from '@/lib/supabase/client';
 import type { FormaPagamento } from '@/contexts/FormasPagamentoContext';
 import {
-  CATEGORIA_INSUMOS, arred, itensNaoRepetidos, mesmoFornecedor, novoId, numerosDaNota,
+  CATEGORIA_INSUMOS, arred, ehPropriaPadaria, itensNaoRepetidos, mesmoFornecedor, novoId, numerosDaNota, soDigitos,
   type BoletoLanc, type LancBoleto, type LancCompra, type Lancamento,
 } from './conferencia';
 
@@ -33,6 +33,47 @@ interface CompraBanco {
   produto: string | null;
   quantidade: number | null;
   valor_total: number;
+}
+
+// O número da nota aparece no "nº do documento" do boleto (ex.: nota 774038 → documento 774038-1).
+function numeroBate(numeroBoleto: string | null, numeros: string[]) {
+  const doc = soDigitos(numeroBoleto);
+  return doc.length >= 3 && numeros.some(n => n.length >= 3 && (doc.includes(n) || n.includes(doc)));
+}
+
+// Entre boletos de mesmo valor, fica o do mesmo vencimento (ou o mais próximo).
+function maisProximo(cands: BoletoBanco[], vencimento: string): BoletoBanco | null {
+  if (cands.length <= 1) return cands[0] ?? null;
+  const dias = (d: string) => Math.abs(new Date(d + 'T12:00:00').getTime() - new Date((vencimento || d) + 'T12:00:00').getTime());
+  return [...cands].sort((a, b) => dias(a.vencimento) - dias(b.vencimento))[0];
+}
+
+function diasEntre(de: string, ate: string) {
+  const a = new Date(de + 'T12:00:00').getTime();
+  const b = new Date(ate + 'T12:00:00').getTime();
+  return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 86_400_000) : 0;
+}
+
+// Boleto de uma nota vence entre poucos dias antes e ~45 dias depois da emissão
+// (evita ligar a nota a um boleto de mesmo valor de outra compra, de outra semana).
+function vencePerto(dataNota: string, vencimento: string) {
+  if (!dataNota || !vencimento) return true;
+  const d = diasEntre(dataNota, vencimento);
+  return d >= -5 && d <= 45;
+}
+
+function boletoDoBanco(x: BoletoBanco): BoletoLanc {
+  return {
+    id: novoId('bl'), fotoId: null, origem: 'duplicata', codigo: x.codigo_barras ?? '', valor: Number(x.valor),
+    vencimento: x.vencimento, status: x.status === 'pago' ? 'pago' : 'pendente', ajuste: null,
+    existente: { id: x.id, descricao: descricao(x) },
+  };
+}
+
+function prefixoComum(a: string, b: string) {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return i;
 }
 
 // Desfaz a marca de "folha de nota já lançada" para conferir de novo do zero.
@@ -130,10 +171,36 @@ export async function verificarNoBanco(lancs: Lancamento[], unidadeId: string): 
   const codigos = [...new Set(pendentes.flatMap(l =>
     l.tipo === 'boleto' ? [l.boleto.codigo] : l.tipo === 'compra' ? l.boletos.map(b => b.codigo) : [],
   ).filter(Boolean))];
-  const codigosNoBanco = new Map<string, string>();
+  const codigosNoBanco = new Map<string, { id: string; notaId: string | null; texto: string }>();
   if (codigos.length) {
-    const { data } = await supabase.from('boletos').select('codigo_barras, fornecedor, vencimento').in('codigo_barras', codigos);
-    for (const b of data ?? []) codigosNoBanco.set(b.codigo_barras as string, `${b.fornecedor} (venc. ${fmtData(b.vencimento as string)})`);
+    const { data } = await supabase.from('boletos').select('id, nota_id, codigo_barras, fornecedor, vencimento').in('codigo_barras', codigos);
+    for (const b of data ?? []) {
+      codigosNoBanco.set(b.codigo_barras as string, {
+        id: b.id as string, notaId: (b.nota_id as string | null) ?? null,
+        texto: `${b.fornecedor} (venc. ${fmtData(b.vencimento as string)})`,
+      });
+    }
+  }
+
+  // Fornecedor em branco (foi lido como a própria padaria): procura boletos anteriores do mesmo beneficiário,
+  // reconhecido pelo começo do código de barras (banco, agência e conta do fornecedor).
+  const sugestoes = new Map<string, { fornecedor: string; cnpj: string }>();
+  for (const l of pendentes) {
+    if (l.tipo === 'faturamento' || l.fornecedor.trim()) continue;
+    const codigo = (l.tipo === 'boleto' ? [l.boleto] : l.boletos).map(b => b.codigo).find(c => c && c.length === 47);
+    if (!codigo) continue;
+    const { data } = await supabase.from('boletos').select('fornecedor, fornecedor_cnpj, codigo_barras')
+      .like('codigo_barras', `${codigo.slice(0, 17)}%`).limit(200);
+    const linhas = ((data ?? []) as { fornecedor: string | null; fornecedor_cnpj: string | null; codigo_barras: string }[])
+      .filter(x => x.fornecedor && x.fornecedor !== '-' && !ehPropriaPadaria(x.fornecedor, x.fornecedor_cnpj));
+    if (!linhas.length) continue;
+    const maior = Math.max(...linhas.map(x => prefixoComum(x.codigo_barras, codigo)));
+    const melhores = linhas.filter(x => prefixoComum(x.codigo_barras, codigo) === maior);
+    const base = melhores.find(x => x.fornecedor_cnpj) ?? melhores[0];
+    const todos = { fornecedor: base.fornecedor!, cnpj: base.fornecedor_cnpj };
+    if (melhores.every(x => mesmoFornecedor({ fornecedor: x.fornecedor!, cnpj: x.fornecedor_cnpj }, todos))) {
+      sugestoes.set(l.id, { fornecedor: base.fornecedor!, cnpj: base.fornecedor_cnpj ?? '' });
+    }
   }
 
   // Notas já lançadas com o mesmo número (procura nos produtos, que guardam o número de cada nota).
@@ -181,12 +248,22 @@ export async function verificarNoBanco(lancs: Lancamento[], unidadeId: string): 
 
   const conferirCodigo = (lancId: string, b: BoletoLanc) => {
     if (!b.codigo) return;
-    if (codigosNoBanco.has(b.codigo)) avisar(lancId, `Este boleto já está lançado no sistema: ${codigosNoBanco.get(b.codigo)}.`, true);
+    if (codigosNoBanco.has(b.codigo) && !b.existente) avisar(lancId, `Este boleto já está lançado no sistema: ${codigosNoBanco.get(b.codigo)!.texto}.`, true);
     else if (codigosNaLeva.has(b.codigo) && codigosNaLeva.get(b.codigo) !== lancId) avisar(lancId, 'O mesmo boleto aparece em outro lançamento desta leva (foto repetida?).', true);
     else codigosNaLeva.set(b.codigo, lancId);
   };
 
-  const resultado = lancs.map(x => (x.tipo === 'compra' && !x.salvo ? restaurarComplemento(x) : x)).map((l): Lancamento => {
+  const preparados = lancs.map((x): Lancamento => {
+    if (x.salvo || x.tipo === 'faturamento') return x;
+    const sug = sugestoes.get(x.id);
+    const comFornecedor = sug && !x.fornecedor.trim() ? { ...x, fornecedor: sug.fornecedor, cnpj: x.cnpj || sug.cnpj } : x;
+    if (sug && !x.fornecedor.trim()) {
+      avisar(x.id, `Fornecedor preenchido pelo código do boleto: ${sug.fornecedor} (mesmo beneficiário de boletos já lançados) — confira.`);
+    }
+    return comFornecedor.tipo === 'compra' ? restaurarComplemento(comFornecedor) : comFornecedor;
+  });
+
+  const resultado = preparados.map((l): Lancamento => {
     if (l.salvo || l.tipo === 'faturamento') return l;
 
     if (l.tipo === 'compra') {
@@ -228,7 +305,14 @@ export async function verificarNoBanco(lancs: Lancamento[], unidadeId: string): 
         };
       }
 
-      for (const b of l.boletos) conferirCodigo(l.id, b);
+      // Boleto da foto que já foi lançado sozinho antes (sem nota): liga a nota a ele em vez de bloquear.
+      let boletos = l.boletos.map(b => {
+        const db = b.origem === 'foto' && b.codigo ? codigosNoBanco.get(b.codigo) : undefined;
+        if (!db || db.notaId || usados.has(db.id) || b.ignorarExistente) return b;
+        usados.add(db.id);
+        return { ...b, existente: { id: db.id, descricao: db.texto } };
+      });
+      for (const b of boletos) conferirCodigo(l.id, b);
 
       if (nums.length) {
         // Nota sem produtos (fora de insumos): confere pelo número gravado no boleto.
@@ -247,22 +331,31 @@ export async function verificarNoBanco(lancs: Lancamento[], unidadeId: string): 
         avisar(l.id, `Possível duplicado: já existe compra de ${descricao(parecida)}.`, true);
       }
 
-      // Nota sem foto do boleto: procura um boleto com código já lançado sozinho, para ligar os produtos a ele.
-      const temBoletoFoto = l.boletos.some(b => b.origem === 'foto');
-      const boletos = l.boletos.map(b => {
-        if (temBoletoFoto || b.ignorarExistente) return b;
-        const candidatos = doBanco.filter(x =>
-          !usados.has(x.id) && !x.nota_id && x.codigo_barras
-          && Math.abs(Number(x.valor) - b.valor) <= TOL && mesmoFornecedor(comoFornecedor(x), l));
-        if (candidatos.length !== 1) return { ...b, existente: null };
-        const x = candidatos[0];
+      // Parcelas sem foto do boleto: procura boletos com código já lançados sozinhos (em outro dia) para ligar.
+      const livre = (x: BoletoBanco) => !usados.has(x.id) && !x.nota_id && !!x.codigo_barras
+        && mesmoFornecedor(comoFornecedor(x), l) && vencePerto(l.data, x.vencimento);
+      const semFoto = boletos.filter(b => b.origem !== 'foto' && !b.existente && !b.ignorarExistente);
+      if (semFoto.length === 1 && semFoto[0].origem === 'a_vista' && nums.length) {
+        // Nota sem quadro de parcelas, mas as parcelas dela já foram lançadas como boletos (pelo nº do documento).
+        const parcelas = doBanco.filter(x => livre(x) && numeroBate(x.numero_nota, nums));
+        const soma = parcelas.reduce((t, x) => t + Number(x.valor), 0);
+        if (parcelas.length > 0 && Math.abs(soma - l.valor_total) <= TOL) {
+          parcelas.forEach(x => usados.add(x.id));
+          boletos = [...boletos.filter(b => b !== semFoto[0]), ...parcelas.map(boletoDoBanco)];
+        }
+      }
+      boletos = boletos.map(b => {
+        if (b.origem === 'foto' || b.existente || b.ignorarExistente) return b;
+        const cands = doBanco.filter(x => livre(x) && Math.abs(Number(x.valor) - b.valor) <= TOL);
+        const doNumero = cands.filter(x => numeroBate(x.numero_nota, nums));
+        // Só pelo valor: a parcela precisa vencer perto da data impressa na nota.
+        const soValor = cands.filter(x => b.origem !== 'duplicata' || Math.abs(diasEntre(b.vencimento, x.vencimento)) <= 10);
+        const x = maisProximo(doNumero.length ? doNumero : soValor, b.vencimento);
+        if (!x) return { ...b, existente: null };
         usados.add(x.id);
-        return {
-          ...b, existente: { id: x.id, descricao: descricao(x) }, codigo: x.codigo_barras ?? '',
-          vencimento: x.vencimento, status: (x.status === 'pago' ? 'pago' : 'pendente') as BoletoLanc['status'],
-        };
+        return boletoDoBanco(x);
       });
-      if (boletos.some(b => b.existente)) avisar(l.id, 'O boleto desta nota já estava lançado — os produtos serão ligados a ele (sem criar boleto novo).');
+      if (boletos.some(b => b.existente)) avisar(l.id, 'Boleto desta nota já estava lançado — os produtos serão ligados a ele (sem criar boleto novo).');
       return { ...l, boletos };
     }
 
@@ -279,10 +372,20 @@ export async function verificarNoBanco(lancs: Lancamento[], unidadeId: string): 
     // Completa o boleto de uma nota já lançada que ficou sem código.
     const candidatos = doBanco.filter(x =>
       !usados.has(x.id) && x.nota_id && !x.codigo_barras
-      && Math.abs(Number(x.valor) - b.valor) <= TOL && mesmoFornecedor(comoFornecedor(x), l));
-    const porNumero = candidatos.filter(x => x.numero_nota && l.numero_documento && l.numero_documento.includes(x.numero_nota));
-    const escolhido = porNumero.length === 1 ? porNumero[0] : candidatos.length === 1 ? candidatos[0] : null;
-    if (!escolhido) return { ...l, boleto: { ...b, existente: null } };
+      && Math.abs(Number(x.valor) - b.valor) <= TOL && mesmoFornecedor(comoFornecedor(x), l)
+      && vencePerto(x.vencimento, b.vencimento));
+    const numeroDaNota = (x: BoletoBanco) => numeroBate(l.numero_documento, (x.numero_nota ?? '').split('/'));
+    const porNumero = candidatos.filter(numeroDaNota);
+    const escolhido = maisProximo(porNumero.length ? porNumero : candidatos, b.vencimento);
+    if (!escolhido) {
+      // A nota deste boleto já está lançada (pelo nº do documento), mas nenhum boleto dela tem este valor:
+      // lançar como boleto novo contaria a mesma compra duas vezes.
+      const notaLancada = doBanco.find(x => x.nota_id && numeroDaNota(x) && mesmoFornecedor(comoFornecedor(x), l));
+      if (notaLancada) {
+        avisar(l.id, `A nota deste boleto já está lançada (${descricao(notaLancada)}) com outro valor de pagamento. Se o boleto é dela, corrija o boleto da nota em Gestão de Boletos em vez de lançar outro; se for outra compra, marque Incluir.`, true);
+      }
+      return { ...l, boleto: { ...b, existente: null } };
+    }
     usados.add(escolhido.id);
     avisar(l.id, 'Este boleto é de uma nota já lançada — vai completar o boleto dela (código, vencimento e status) em vez de criar outro.');
     return { ...l, boleto: { ...b, existente: { id: escolhido.id, descricao: descricao(escolhido) } } };

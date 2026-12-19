@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import {
   CATEGORIA_INSUMOS, alertasDoLancamento, arred, editarItem, juntarBoletoNaNota, montarLancamentos, novoId, num,
-  separarBoletoDaNota, somaItens,
+  separarBoletoDaNota, somaItens, ehPropriaPadaria,
   type BoletoLanc, type CategoriaBoleto, type ItemNota, type LancBoleto, type LancCompra, type LancFaturamento,
   type Lancamento, type RespostaIA, type TipoFoto,
 } from '@/lib/lancamento-foto/conferencia';
@@ -123,6 +123,7 @@ function bloqueios(l: Lancamento): string[] {
     if (!(l.valor > 0)) b.push('total');
     return b;
   }
+  if (!l.fornecedor.trim() || ehPropriaPadaria(l.fornecedor, l.cnpj)) b.push('fornecedor (não pode ser a própria padaria)');
   if (l.tipo === 'compra') {
     if (!dataValida(l.data)) b.push('data da nota');
     if (!(l.valor_total > 0)) b.push('total da nota');
