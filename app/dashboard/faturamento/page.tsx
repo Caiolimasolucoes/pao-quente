@@ -14,7 +14,6 @@ import { exportToXlsx } from '@/lib/exportXlsx';
 
 type Aba = 'lancamento' | 'historico' | 'sazonalidade';
 
-const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 const CORES_UNIDADE = ['#D97706', '#3B82F6', '#10B981', '#8B5CF6', '#EF4444'];
 
 const diasSemana = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -68,7 +67,7 @@ function MediaDiaSemana({ dados }: { dados: { data: string; valor: number }[] })
 export default function FaturamentoPage() {
   const [aba, setAba]                   = useState<Aba>('lancamento');
   const { filtroUnidade, unidades }      = useUnit();
-  const { mesInicio, mesFim, ano }       = useDateRange();
+  const { periodoLabel, noPeriodo: inRange } = useDateRange();
   const { verHistoricoFaturamento, unidadeRestrita } = usePermissoes();
   const [valorLancamento, setValorLancamento] = useState('');
   const [unidadeLancamento, setUnidadeLancamento] = useState('1');
@@ -125,7 +124,7 @@ export default function FaturamentoPage() {
         return row;
       });
     const label = expUnit === 'todas' ? 'Todas' : (unidades.find(u => u.id === expUnit)?.nome ?? expUnit);
-    exportToXlsx(rows, `faturamento_${label}_${periodoLabel.replace(/[–\s]/g, '_')}`);
+    exportToXlsx(rows, `faturamento_${label}_${periodoLabel.replace(/[–/\s]/g, '_')}`);
     setExpOpen(false);
   }
 
@@ -133,15 +132,6 @@ export default function FaturamentoPage() {
   const somaFormas = formasAtivas.reduce((sum, f) => sum + (parseFloat(valoresForma[f.id] || '0') || 0), 0);
   const diferenca  = totalNum - somaFormas;
   const somaBate   = totalNum > 0 && Math.abs(diferenca) < 0.01;
-
-  const periodoLabel = mesInicio === mesFim
-    ? `${MESES[mesInicio]} ${ano}`
-    : `${MESES[mesInicio]}–${MESES[mesFim]} ${ano}`;
-
-  const inRange = (dataStr: string) => {
-    const [y, m] = (dataStr as string).split('-').map(Number);
-    return y === ano && (m - 1) >= mesInicio && (m - 1) <= mesFim;
-  };
 
   const dadosFiltrados = (filtroUnidade === 'todas'
     ? faturamentoData
@@ -160,13 +150,12 @@ export default function FaturamentoPage() {
   const mediaPorUnidade = useMemo(() =>
     unidades.map((u, i) => {
       const dias = faturamentoData.filter(d => {
-        const [y, m] = (d.data as string).split('-').map(Number);
-        return d.unidade_id === u.id && d.valor > 0 && y === ano && (m - 1) >= mesInicio && (m - 1) <= mesFim;
+        return d.unidade_id === u.id && d.valor > 0 && inRange(d.data);
       });
       const soma = dias.reduce((a, b) => a + Number(b.valor), 0);
       return { id: u.id, nome: u.nome, cor: CORES_UNIDADE[i % CORES_UNIDADE.length], media: dias.length > 0 ? soma / dias.length : 0, diasCount: dias.length };
     }),
-  [unidades, faturamentoData, ano, mesInicio, mesFim]);
+  [unidades, faturamentoData, inRange]);
 
   const diasUnicos = Array.from(new Set(faturamentoData.map(d => d.data))).sort() as string[];
 

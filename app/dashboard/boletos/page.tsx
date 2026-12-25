@@ -35,8 +35,6 @@ const CATEGORIAS_BOLETO_FALLBACK = [
   { nome: 'Outros',         subs: ['Despesas ADM','Investimento','Outros'] },
 ];
 
-const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
-
 const CORES_UNIDADE = [
   'bg-amber-50 text-amber-700 ring-1 ring-amber-600/20',
   'bg-blue-50 text-blue-700 ring-1 ring-blue-600/20',
@@ -72,7 +70,7 @@ export default function BoletosPage() {
 function GestaoBoletos() {
   const params = useSearchParams();
   const { filtroUnidade, unidades }  = useUnit();
-  const { mesInicio, mesFim, ano }   = useDateRange();
+  const { periodo, periodoLabel, noPeriodo } = useDateRange();
   const { recarregar: recarregarSininho } = useNotificacoes();
   const { abasVisiveis, unidadeRestrita } = usePermissoes();
 
@@ -117,17 +115,10 @@ function GestaoBoletos() {
     return () => document.removeEventListener('visibilitychange', aoVoltar);
   }, [carregar]);
 
-  const periodoLabel = mesInicio === mesFim ? `${MESES[mesInicio]}/${ano}` : `${MESES[mesInicio]} a ${MESES[mesFim]}/${ano}`;
-
   const daUnidade = useMemo(
     () => (filtroUnidade === 'todas' ? boletos : boletos.filter(b => b.unidade_id === filtroUnidade)),
     [boletos, filtroUnidade],
   );
-  const noPeriodo = useCallback((data: string | null) => {
-    if (!data) return false;
-    const [a, m] = data.split('-').map(Number);
-    return a === ano && m - 1 >= mesInicio && m - 1 <= mesFim;
-  }, [ano, mesInicio, mesFim]);
   const listas = useMemo(() => separar(daUnidade, hoje, noPeriodo), [daUnidade, hoje, noPeriodo]);
 
   const pedida = params.get('ver') as Visao | null;
@@ -147,12 +138,25 @@ function GestaoBoletos() {
   const corUnidade = (id: string) => CORES_UNIDADE[Math.max(0, unidades.findIndex(u => u.id === id)) % CORES_UNIDADE.length];
   const podeLancarFoto = abasVisiveis.includes('/dashboard/lancamento-fotos');
 
+  // No celular a lista fica abaixo dos cartões: leva a pessoa até ela
+  function descerAteLista() {
+    if (window.innerWidth < 1024) requestAnimationFrame(() => listaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
   function escolherVisao(v: Visao) {
     irPara({ ver: v }, false);
     setBusca(''); setLimite(POR_PAGINA); setSelecao(null);
-    // No celular a lista fica abaixo dos cartões: leva a pessoa até ela
-    if (window.innerWidth < 1024) requestAnimationFrame(() => listaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    descerAteLista();
   }
+  // Mexeu no calendário: mostra os boletos daquele período (as outras listas não dependem dele)
+  const periodoVisto = useRef(periodo);
+  useEffect(() => {
+    if (periodoVisto.current === periodo) return;
+    periodoVisto.current = periodo;
+    setBusca(''); setLimite(POR_PAGINA); setSelecao(null);
+    if (visao !== 'pagos') irPara({ ver: 'todos' }, false);
+    descerAteLista();
+  }, [periodo, visao]);
+
   function abrir(id: string) { irPara({ boleto: id }, !aberto); }
   function fecharDetalhe() {
     if (window.history.state?.boletoAberto) window.history.back();
@@ -215,7 +219,7 @@ function GestaoBoletos() {
         };
       });
     const quem = expUnit === 'todas' ? 'Todas' : nomeUnidade(expUnit);
-    exportToXlsx(linhas, `boletos_${quem}_${periodoLabel.replace(/[/\s]/g, '_')}`);
+    exportToXlsx(linhas, `boletos_${quem}_${periodoLabel.replace(/[–/\s]/g, '_')}`);
     setJanela(null);
   }
 
@@ -314,7 +318,7 @@ function GestaoBoletos() {
                   {Math.abs(juros) >= 0.01 && ` · ${juros > 0 ? 'juros/multas' : 'descontos'}: ${formatCurrency(Math.abs(juros))}`}
                 </p>
                 {!buscando && (visao === 'pagos' || visao === 'todos') && (
-                  <p className="text-xs text-gray-500">Para ver outros meses, use o calendário no alto da tela.</p>
+                  <p className="text-xs text-gray-500">Para ver outros meses ou dias, use o calendário no alto da tela.</p>
                 )}
               </div>
               {abertosNaLista.length > 1 && (

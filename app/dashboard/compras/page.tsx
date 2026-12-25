@@ -19,7 +19,6 @@ const CORES_BG_BADGE = [
   'bg-red-50 text-red-700 ring-1 ring-red-600/20',
 ];
 
-const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 
 const CATEGORIAS_COMPRA_FALLBACK = ['Mercearia','Laticínios','Carnes','Bebidas','Confeitaria','Embalagens','Ovos / Aves','Biscoitos'];
 const UNIDADES_MEDIDA   = ['KG','L','UN','DZ','CX','PC','MACO'];
@@ -350,17 +349,8 @@ export default function ComprasPage() {
   const filaRef                             = useRef<Promise<void>>(Promise.resolve());
   const avisoTimerRef                       = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { filtroUnidade, unidades }       = useUnit();
-  const { mesInicio, mesFim, ano }        = useDateRange();
+  const { periodoLabel, noPeriodo: inRange } = useDateRange();
   const { verHistoricoFaturamento }       = usePermissoes();
-
-  const periodoLabel = mesInicio === mesFim
-    ? `${MESES[mesInicio]} ${ano}`
-    : `${MESES[mesInicio]}–${MESES[mesFim]} ${ano}`;
-
-  const inRange = (dataStr: string) => {
-    const [y, m] = (dataStr as string).split('-').map(Number);
-    return y === ano && (m - 1) >= mesInicio && (m - 1) <= mesFim;
-  };
 
   const CATEGORIAS_COMPRA = categoriasDB.length > 0 ? categoriasDB : CATEGORIAS_COMPRA_FALLBACK;
 
@@ -434,7 +424,7 @@ export default function ComprasPage() {
         'Total (R$)':     Number(c.valor_total) || 0,
       }));
     const label = expUnit === 'todas' ? 'Todas' : (unidades.find(u => u.id === expUnit)?.nome ?? expUnit);
-    exportToXlsx(rows, `compras_${label}_${periodoLabel.replace(/[–\s]/g, '_')}`);
+    exportToXlsx(rows, `compras_${label}_${periodoLabel.replace(/[–/\s]/g, '_')}`);
     setExpOpen(false);
   }
 
@@ -458,7 +448,7 @@ export default function ComprasPage() {
         .reduce((a, c) => a + Number(c.valor_total), 0),
       count: listaCompras.filter(c => c.unidade_id === u.id && c.data && inRange(c.data)).length,
     })),
-  [listaCompras, unidades, mesInicio, mesFim, ano]);
+  [listaCompras, unidades, inRange]);
 
   function handleOpenModal() {
     setFormProd(''); setFormForn(''); setFormUnMedida('KG');

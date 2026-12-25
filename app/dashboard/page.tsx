@@ -6,7 +6,7 @@ import KpiCard from '@/components/ui/KpiCard';
 import RevenueLineChart from '@/components/charts/RevenueLineChart';
 import ExpensePieChart from '@/components/charts/ExpensePieChart';
 import { proximaAnalise } from '@/lib/insights-datas';
-import { formatCurrency, calcVariation, formatPercent, calcPercent } from '@/lib/utils';
+import { formatCurrency, calcVariation, formatPercent, calcPercent, formatDate, somarDias } from '@/lib/utils';
 import { useUnit } from '@/contexts/UnitContext';
 import { useMetas } from '@/contexts/MetasContext';
 import { useDateRange } from '@/contexts/DateRangeContext';
@@ -93,10 +93,59 @@ function rawToDRE(raw: RawSoma, mesLabel: string): DREMes {
   };
 }
 
+/** Soma faturamento e boletos por unidade e mês. */
+function montarDre(fat: any[], bol: any[]) {
+  type DBRow = {
+    unidade_id: string; ano: number; mes: number;
+    faturamento_total: number; faturamento_real: number; compra_insumos: number;
+    folha_pagamento: number; impostos: number; despesas_adm: number; manutencao: number;
+    investimento: number; pro_labore: number; retira_socio: number; outros: number;
+    despesas_total: number; lucro: number;
+  };
+  const blank = (uid: string, a: number, m: number): DBRow => ({
+    unidade_id: uid, ano: a, mes: m,
+    faturamento_total: 0, faturamento_real: 0, compra_insumos: 0, folha_pagamento: 0,
+    impostos: 0, despesas_adm: 0, manutencao: 0, investimento: 0,
+    pro_labore: 0, retira_socio: 0, outros: 0, despesas_total: 0, lucro: 0,
+  });
+  const map: Record<string, DBRow> = {};
+  const getRow = (uid: string, a: number, m: number) => {
+    const k = `${uid}-${a}-${m}`;
+    if (!map[k]) map[k] = blank(uid, a, m);
+    return map[k];
+  };
+  for (const d of fat) {
+    const dt = new Date(d.data + 'T12:00:00');
+    const r = getRow(d.unidade_id, dt.getFullYear(), dt.getMonth());
+    const v = Number(d.valor) || 0;
+    r.faturamento_total += v; r.faturamento_real += v;
+  }
+  for (const b of bol) {
+    if (!b.vencimento) continue;
+    const dt = new Date((b.vencimento as string) + 'T12:00:00');
+    const r = getRow(b.unidade_id, dt.getFullYear(), dt.getMonth());
+    const v = Number(b.valor) || 0;
+    const sk = (b.sub_categoria as string)?.toLowerCase().trim();
+    const ck = (b.categoria as string)?.toLowerCase().trim();
+    const field = (sk && SUBCAT_KEY[sk]) || CAT_KEY[ck];
+    if (field) (r as any)[field] += v;
+  }
+  for (const r of Object.values(map)) {
+    r.despesas_total = r.compra_insumos + r.folha_pagamento + r.impostos +
+      r.despesas_adm + r.manutencao + r.investimento + r.pro_labore + r.retira_socio + r.outros;
+    r.lucro = r.faturamento_total - r.despesas_total;
+  }
+  return Object.values(map).sort((a, b) => a.ano !== b.ano ? a.ano - b.ano : a.mes - b.mes);
+}
+
 export default function DashboardPage() {
   const { filtroUnidade, unidades } = useUnit();
   const { getMetaFat, getMetaLucro } = useMetas();
-  const { mesInicio, mesFim, ano } = useDateRange();
+  const { periodo, anterior, anteriorLabel, periodoLabel, mesFechado, ano, dias, meses, noPeriodo, noAnterior } = useDateRange();
+
+  // Carrega o ano inteiro; no filtro por dias, também o que faltar para o período e a comparação
+  const de0  = !mesFechado && anterior.inicio < `${ano}-01-01` ? anterior.inicio : `${ano}-01-01`;
+  const ate0 = periodo.fim > `${ano}-12-31` ? periodo.fim : `${ano}-12-31`;
 
   const [fatDiarioDB, setFatDiarioDB] = useState<any[]>([]);
   const [boletosDB, setBoletosDB]     = useState<any[]>([]);
@@ -118,76 +167,29 @@ export default function DashboardPage() {
   useEffect(() => {
     const supabase = createClient();
     Promise.all([
-      buscarTudo<any>((de, ate) => supabase.from('faturamento_diario').select('*').gte('data', `${ano}-01-01`).lte('data', `${ano}-12-31`).order('data').order('id').range(de, ate)),
-      buscarTudo<any>((de, ate) => supabase.from('boletos').select('categoria,sub_categoria,valor,unidade_id,vencimento,status').gte('vencimento', `${ano}-01-01`).lte('vencimento', `${ano}-12-31`).order('id').range(de, ate)),
+      buscarTudo<any>((de, ate) => supabase.from('faturamento_diario').select('*').gte('data', de0).lte('data', ate0).order('data').order('id').range(de, ate)),
+      buscarTudo<any>((de, ate) => supabase.from('boletos').select('categoria,sub_categoria,valor,unidade_id,vencimento,status').gte('vencimento', de0).lte('vencimento', ate0).order('id').range(de, ate)),
     ]).then(([{ data: fat }, { data: bol }]) => {
       setFatDiarioDB(fat || []);
       setBoletosDB(bol || []);
     });
-  }, [ano]);
+  }, [de0, ate0]);
 
-  // DRE mensal computado dinamicamente (mesma lógica de indicadores/page.tsx)
-  const dreDB = useMemo(() => {
-    type DBRow = {
-      unidade_id: string; ano: number; mes: number;
-      faturamento_total: number; faturamento_real: number; compra_insumos: number;
-      folha_pagamento: number; impostos: number; despesas_adm: number; manutencao: number;
-      investimento: number; pro_labore: number; retira_socio: number; outros: number;
-      despesas_total: number; lucro: number;
-    };
-    const blank = (uid: string, a: number, m: number): DBRow => ({
-      unidade_id: uid, ano: a, mes: m,
-      faturamento_total: 0, faturamento_real: 0, compra_insumos: 0, folha_pagamento: 0,
-      impostos: 0, despesas_adm: 0, manutencao: 0, investimento: 0,
-      pro_labore: 0, retira_socio: 0, outros: 0, despesas_total: 0, lucro: 0,
-    });
-    const map: Record<string, DBRow> = {};
-    const getRow = (uid: string, a: number, m: number) => {
-      const k = `${uid}-${a}-${m}`;
-      if (!map[k]) map[k] = blank(uid, a, m);
-      return map[k];
-    };
-    for (const d of fatDiarioDB) {
-      const dt = new Date(d.data + 'T12:00:00');
-      const r = getRow(d.unidade_id, dt.getFullYear(), dt.getMonth());
-      const v = Number(d.valor) || 0;
-      r.faturamento_total += v; r.faturamento_real += v;
-    }
-    for (const b of boletosDB) {
-      if (!b.vencimento) continue;
-      const dt = new Date((b.vencimento as string) + 'T12:00:00');
-      const r = getRow(b.unidade_id, dt.getFullYear(), dt.getMonth());
-      const v = Number(b.valor) || 0;
-      const sk = (b.sub_categoria as string)?.toLowerCase().trim();
-      const ck = (b.categoria as string)?.toLowerCase().trim();
-      const field = (sk && SUBCAT_KEY[sk]) || CAT_KEY[ck];
-      if (field) (r as any)[field] += v;
-    }
-    for (const r of Object.values(map)) {
-      r.despesas_total = r.compra_insumos + r.folha_pagamento + r.impostos +
-        r.despesas_adm + r.manutencao + r.investimento + r.pro_labore + r.retira_socio + r.outros;
-      r.lucro = r.faturamento_total - r.despesas_total;
-    }
-    return Object.values(map).sort((a, b) => a.ano !== b.ano ? a.ano - b.ano : a.mes - b.mes);
-  }, [fatDiarioDB, boletosDB]);
-
-  const periodoLabel = mesInicio === mesFim
-    ? `${MESES[mesInicio]} ${ano}`
-    : `${MESES[mesInicio]}–${MESES[mesFim]} ${ano}`;
+  // Só o que está no período escolhido (e no de comparação)
+  const drePeriodo = useMemo(
+    () => montarDre(fatDiarioDB.filter(d => noPeriodo(d.data)), boletosDB.filter(b => noPeriodo(b.vencimento))),
+    [fatDiarioDB, boletosDB, noPeriodo],
+  );
+  const dreAnterior = useMemo(
+    () => montarDre(fatDiarioDB.filter(d => noAnterior(d.data)), boletosDB.filter(b => noAnterior(b.vencimento))),
+    [fatDiarioDB, boletosDB, noAnterior],
+  );
 
   // KPIs para o período filtrado (responde a data e unidade)
   const kpi = useMemo(() => {
-    const base = filtroUnidade === 'todas' ? dreDB : dreDB.filter(r => r.unidade_id === filtroUnidade);
-    const curr = base.filter(r => r.ano === ano && r.mes >= mesInicio && r.mes <= mesFim);
-    const prev = mesInicio === mesFim
-      ? base.filter(r => {
-          const pm = mesInicio === 0 ? 11 : mesInicio - 1;
-          const pa = mesInicio === 0 ? ano - 1 : ano;
-          return r.ano === pa && r.mes === pm;
-        })
-      : base.filter(r => r.ano === ano - 1 && r.mes >= mesInicio && r.mes <= mesFim);
-    return { curr: somarCampos(curr), prev: somarCampos(prev) };
-  }, [dreDB, filtroUnidade, ano, mesInicio, mesFim]);
+    const daUnidade = (rows: any[]) => (filtroUnidade === 'todas' ? rows : rows.filter(r => r.unidade_id === filtroUnidade));
+    return { curr: somarCampos(daUnidade(drePeriodo)), prev: somarCampos(daUnidade(dreAnterior)) };
+  }, [drePeriodo, dreAnterior, filtroUnidade]);
 
   const dreBase    = rawToDRE(kpi.curr, periodoLabel);
   const dreBaseAnt = rawToDRE(kpi.prev, periodoLabel);
@@ -199,36 +201,40 @@ export default function DashboardPage() {
 
   // Comparativo por unidade — dinâmico, um card por unidade cadastrada
   const unidadesComparativo = useMemo(() => {
-    const totalFat = dreDB
-      .filter(r => r.ano === ano && r.mes >= mesInicio && r.mes <= mesFim)
+    const totalFat = drePeriodo
       .reduce((a, r) => a + (Number(r.faturamento_total) || 0), 0);
     return unidades.map((u, i) => {
-      const uRows = dreDB.filter(r =>
-        r.unidade_id === u.id && r.ano === ano && r.mes >= mesInicio && r.mes <= mesFim
-      );
+      const uRows = drePeriodo.filter(r => r.unidade_id === u.id);
       const raw = somarCampos(uRows);
       return { unidade: u, dre: rawToDRE(raw, periodoLabel), cor: CORES_UNIDADE[i % CORES_UNIDADE.length], totalFat };
     });
-  }, [unidades, dreDB, ano, mesInicio, mesFim, periodoLabel]);
+  }, [unidades, drePeriodo, periodoLabel]);
 
-  // Evolução mensal para o gráfico de linha (filtrado pelo período selecionado)
+  // Evolução para o gráfico de linha: por mês; no filtro por dias (até 62), dia a dia
   const dreEvolucao = useMemo((): DREMes[] => {
-    const base = (filtroUnidade === 'todas' ? dreDB : dreDB.filter(r => r.unidade_id === filtroUnidade))
-      .filter(r => r.ano === ano && r.mes >= mesInicio && r.mes <= mesFim);
     const map: Record<string, { key: string; mes: string; fat: number; desp: number; lucro: number }> = {};
-    for (const r of base) {
-      const k = `${r.ano}-${String(r.mes).padStart(2, '0')}`;
-      if (!map[k]) map[k] = { key: k, mes: MESES[r.mes], fat: 0, desp: 0, lucro: 0 };
-      map[k].fat   += Number(r.faturamento_total) || 0;
-      map[k].desp  += Number(r.despesas_total)    || 0;
-      map[k].lucro += Number(r.lucro)             || 0;
+    const somarEm = (key: string, mes: string, rows: any[]) => {
+      if (!map[key]) map[key] = { key, mes, fat: 0, desp: 0, lucro: 0 };
+      for (const r of rows) {
+        if (filtroUnidade !== 'todas' && r.unidade_id !== filtroUnidade) continue;
+        map[key].fat   += Number(r.faturamento_total) || 0;
+        map[key].desp  += Number(r.despesas_total)    || 0;
+        map[key].lucro += Number(r.lucro)             || 0;
+      }
+    };
+    if (!mesFechado && dias <= 62) {
+      for (let d = periodo.inicio; d <= periodo.fim; d = somarDias(d, 1)) {
+        somarEm(d, formatDate(d).slice(0, 5), montarDre(fatDiarioDB.filter(f => f.data === d), boletosDB.filter(b => b.vencimento === d)));
+      }
+    } else {
+      for (const r of drePeriodo) somarEm(`${r.ano}-${String(r.mes).padStart(2, '0')}`, MESES[r.mes], [r]);
     }
     return Object.values(map)
       .sort((a, b) => a.key.localeCompare(b.key))
       .map(({ mes, fat, desp, lucro }) => ({
         ...EMPTY_DRE, mes, faturamentoTotal: fat, despesasTotal: desp, lucro,
       }));
-  }, [dreDB, filtroUnidade, ano, mesInicio, mesFim]);
+  }, [drePeriodo, fatDiarioDB, boletosDB, filtroUnidade, mesFechado, dias, periodo]);
 
   // Meios de pagamento reais do faturamento_diario
   const meiosPgto = useMemo(() => {
@@ -242,21 +248,22 @@ export default function DashboardPage() {
     ];
     const totais: Record<string, number> = {};
     for (const d of fatDiarioDB) {
-      const [y, m] = (d.data as string).split('-').map(Number);
       const matchU = filtroUnidade === 'todas' || d.unidade_id === filtroUnidade;
-      if (!matchU || y !== ano || (m - 1) < mesInicio || (m - 1) > mesFim) continue;
+      if (!matchU || !noPeriodo(d.data)) continue;
       if (!d.meios) continue;
       for (const [k, v] of Object.entries(d.meios as Record<string, number>)) {
         totais[k] = (totais[k] || 0) + (Number(v) || 0);
       }
     }
     return FORMAS.map(f => ({ ...f, valor: totais[f.id] || 0 })).filter(f => f.valor > 0);
-  }, [fatDiarioDB, filtroUnidade, ano, mesInicio, mesFim]);
+  }, [fatDiarioDB, filtroUnidade, noPeriodo]);
 
   const ORDEM_TIPO = { alerta: 0, atencao: 1, positivo: 2 } as const;
   const destaques = [...(destaquesIA?.insights ?? [])]
     .sort((a, b) => (ORDEM_TIPO[a.tipo] ?? 3) - (ORDEM_TIPO[b.tipo] ?? 3))
     .slice(0, 3);
+
+  const rotuloComparacao = mesFechado ? undefined : `vs ${anteriorLabel}`;
 
   return (
     <>
@@ -267,10 +274,10 @@ export default function DashboardPage() {
         <div>
           <p className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-3">Consolidado — {periodoLabel}</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <KpiCard title="Faturamento"       value={dreBase.faturamentoTotal} variation={varFaturamento} iconBg="bg-amber-50"   icon={<DollarSign  size={20} className="text-amber-600" />} />
-            <KpiCard title="Despesas Totais"   value={dreBase.despesasTotal}    variation={varDespesas}    iconBg="bg-red-50"     icon={<TrendingUp  size={20} className="text-red-500" />} />
-            <KpiCard title="Compra de Insumos" value={dreBase.compraInsumos}    variation={varCompras}     iconBg="bg-blue-50"    icon={<ShoppingBag size={20} className="text-blue-500" />} />
-            <KpiCard title="Lucro do Período"  value={dreBase.lucro}            variation={varLucro}       iconBg="bg-emerald-50" icon={<DollarSign  size={20} className="text-emerald-600" />} />
+            <KpiCard title="Faturamento"       value={dreBase.faturamentoTotal} variation={varFaturamento} variationLabel={rotuloComparacao} iconBg="bg-amber-50"   icon={<DollarSign  size={20} className="text-amber-600" />} />
+            <KpiCard title="Despesas Totais"   value={dreBase.despesasTotal}    variation={varDespesas} variationLabel={rotuloComparacao}    iconBg="bg-red-50"     icon={<TrendingUp  size={20} className="text-red-500" />} />
+            <KpiCard title="Compra de Insumos" value={dreBase.compraInsumos}    variation={varCompras} variationLabel={rotuloComparacao}     iconBg="bg-blue-50"    icon={<ShoppingBag size={20} className="text-blue-500" />} />
+            <KpiCard title="Lucro do Período"  value={dreBase.lucro}            variation={varLucro} variationLabel={rotuloComparacao}       iconBg="bg-emerald-50" icon={<DollarSign  size={20} className="text-emerald-600" />} />
           </div>
         </div>
 
@@ -392,8 +399,8 @@ export default function DashboardPage() {
         {/* Acompanhamento de Metas */}
         {(() => {
           const unidKey = filtroUnidade === 'todas' ? 'todas' : filtroUnidade;
-          const nMeses  = mesFim - mesInicio + 1;
-          const isAnual = nMeses >= 12;
+          const nMeses  = meses;
+          const isAnual = mesFechado && nMeses >= 12;
           const realizadoFat   = dreBase.faturamentoTotal;
           const realizadoLucro = dreBase.lucro;
           const metaFatBase   = isAnual ? getMetaFat('anual', ano, unidKey) : getMetaFat('mensal', ano, unidKey) * nMeses;
@@ -407,7 +414,7 @@ export default function DashboardPage() {
                   <h2 className="text-sm font-semibold text-gray-900">Acompanhamento de Metas</h2>
                 </div>
                 <span className="text-xs text-gray-400 bg-gray-50 border border-gray-200 rounded-lg px-2 py-1">
-                  {periodoLabel} · {nMeses === 1 ? 'meta mensal' : isAnual ? 'meta anual' : `meta mensal × ${nMeses}`}
+                  {periodoLabel} · {!mesFechado ? `meta mensal proporcional a ${dias} dia${dias > 1 ? 's' : ''}` : nMeses === 1 ? 'meta mensal' : isAnual ? 'meta anual' : `meta mensal × ${nMeses}`}
                 </span>
               </div>
               <div className="flex flex-wrap gap-6 justify-around">
