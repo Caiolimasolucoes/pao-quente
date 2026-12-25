@@ -4,6 +4,7 @@ import { useState, useMemo, useEffect } from 'react';
 import Header from '@/components/layout/Header';
 import { formatCurrency, formatPercent, calcPercent, calcVariation } from '@/lib/utils';
 import { createClient } from '@/lib/supabase/client';
+import { buscarTudo } from '@/lib/supabase/buscar-tudo';
 import { useUnit } from '@/contexts/UnitContext';
 import { useMetas, DEFAULT_DESP } from '@/contexts/MetasContext';
 import { useDateRange } from '@/contexts/DateRangeContext';
@@ -166,9 +167,9 @@ export default function IndicadoresPage() {
   useEffect(() => {
     const supabase = createClient();
     Promise.all([
-      supabase.from('faturamento_diario').select('*').gte('data', `${anoRange}-01-01`).lte('data', `${anoRange}-12-31`).order('data'),
-      supabase.from('boletos').select('fornecedor,categoria,sub_categoria,valor,unidade_id,vencimento,status').gte('vencimento', `${anoRange}-01-01`).lte('vencimento', `${anoRange}-12-31`),
-      supabase.from('compras').select('produto,fornecedor,categoria,valor_total,valor_unitario,unidade_id,data').gte('data', `${anoRange}-01-01`).lte('data', `${anoRange}-12-31`),
+      buscarTudo<any>((de, ate) => supabase.from('faturamento_diario').select('*').gte('data', `${anoRange}-01-01`).lte('data', `${anoRange}-12-31`).order('data').order('id').range(de, ate)),
+      buscarTudo<any>((de, ate) => supabase.from('boletos').select('fornecedor,categoria,sub_categoria,valor,unidade_id,vencimento,status').gte('vencimento', `${anoRange}-01-01`).lte('vencimento', `${anoRange}-12-31`).order('id').range(de, ate)),
+      buscarTudo<any>((de, ate) => supabase.from('compras').select('produto,fornecedor,categoria,valor_total,valor_unitario,unidade_id,data').gte('data', `${anoRange}-01-01`).lte('data', `${anoRange}-12-31`).order('id').range(de, ate)),
     ]).then(([{ data: fat }, { data: bol }, { data: cpr }]) => {
       setFatDiarioDB(fat || []);
       setBoletosDB(bol || []);
@@ -667,7 +668,7 @@ export default function IndicadoresPage() {
                           <td key={m.mes} className="px-3 py-3 text-right font-medium text-gray-800 tabular-nums text-xs whitespace-nowrap">
                             {formatCurrency(m.faturamentoTotal)}
                             {cor && pctFat !== null && (
-                              <span className={`block text-[9px] font-semibold leading-none mt-0.5 ${cor}`}>
+                              <span className={`block text-[0.5625rem] font-semibold leading-none mt-0.5 ${cor}`}>
                                 {pctFat >= 100 ? '✓' : '↓'} {pctFat.toFixed(0)}% meta
                               </span>
                             )}
@@ -699,7 +700,7 @@ export default function IndicadoresPage() {
                           <td className={`px-3 py-2.5 text-center text-xs font-semibold tabular-nums ${bg} ${fg} whitespace-nowrap`}>
                             <div className="flex flex-col items-center leading-tight">
                               <span>{atualPct.toFixed(1)}%</span>
-                              <span className="text-[9px] opacity-70 font-normal">{excedeu ? '↑' : '✓'} meta {metaPct}%</span>
+                              <span className="text-[0.5625rem] opacity-70 font-normal">{excedeu ? '↑' : '✓'} meta {metaPct}%</span>
                             </div>
                           </td>
                         );
@@ -736,7 +737,7 @@ export default function IndicadoresPage() {
                               <td key={i} className="px-3 py-2.5 text-right text-gray-600 tabular-nums text-xs whitespace-nowrap">
                                 {formatCurrency(v)}
                                 {cor && atualPctM !== null && (
-                                  <span className={`block text-[9px] font-semibold leading-none mt-0.5 ${cor}`}>
+                                  <span className={`block text-[0.5625rem] font-semibold leading-none mt-0.5 ${cor}`}>
                                     {atualPctM <= (metaPctM ?? 0) ? '✓' : '↑'} {atualPctM.toFixed(1)}%
                                   </span>
                                 )}
@@ -788,7 +789,7 @@ export default function IndicadoresPage() {
                           <td key={m.mes} className={`px-3 py-3 text-right font-bold tabular-nums text-xs whitespace-nowrap ${m.lucro >= 0 ? 'text-emerald-700 bg-emerald-50/60' : 'text-red-700 bg-red-50/60'}`}>
                             {formatCurrency(m.lucro)}
                             {cor && pctLucro !== null && (
-                              <span className={`block text-[9px] font-semibold leading-none mt-0.5 ${cor}`}>
+                              <span className={`block text-[0.5625rem] font-semibold leading-none mt-0.5 ${cor}`}>
                                 {pctLucro >= 100 ? '✓' : '↓'} {pctLucro.toFixed(0)}% meta
                               </span>
                             )}
@@ -960,7 +961,7 @@ export default function IndicadoresPage() {
                 <div className="mb-8">
                   <div className="flex items-center gap-3 mb-4">
                     <div className="flex-1 h-px bg-gray-100" />
-                    <span className="text-[11px] font-bold text-gray-500 uppercase tracking-widest px-3 py-1.5 bg-gray-50 rounded-lg border border-gray-200">
+                    <span className="text-[0.6875rem] font-bold text-gray-500 uppercase tracking-widest px-3 py-1.5 bg-gray-50 rounded-lg border border-gray-200">
                       Metas Anuais — {anoRange}
                     </span>
                     <div className="flex-1 h-px bg-gray-100" />
@@ -998,7 +999,7 @@ export default function IndicadoresPage() {
                 <div className={(g1Fat || g1Lucro || g1Desp) ? 'border-t-2 border-dashed border-gray-200 pt-8' : ''}>
                   <div className="flex items-center gap-3 mb-4">
                     <div className="flex-1 h-px bg-amber-100" />
-                    <span className="text-[11px] font-bold text-amber-700 uppercase tracking-widest px-3 py-1.5 bg-amber-50 rounded-lg border border-amber-200">
+                    <span className="text-[0.6875rem] font-bold text-amber-700 uppercase tracking-widest px-3 py-1.5 bg-amber-50 rounded-lg border border-amber-200">
                       Metas do Período — {periodoLabelMeta}
                     </span>
                     <div className="flex-1 h-px bg-amber-100" />

@@ -1,16 +1,31 @@
 'use client';
 
-import { useState, useRef, useEffect, useMemo, Fragment } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import {
+  AlertTriangle, CalendarClock, CalendarDays, Camera, CheckCircle2, ChevronRight, Clock, Download,
+  FilePlus2, ListChecks, MessageCircle, Plus, Search, Trash2, X,
+} from 'lucide-react';
 import Header from '@/components/layout/Header';
 import Modal from '@/components/ui/Modal';
 import StatusBadge from '@/components/ui/StatusBadge';
-import { formatCurrency, formatDate } from '@/lib/utils';
-import { Plus, AlertCircle, Link2, Building2, Search, X, Truck, CheckCircle2, Pencil, Download, Trash2, AlertTriangle, ChevronDown, ChevronRight, Copy, Package, Barcode } from 'lucide-react';
-import { formatarCodigo } from '@/lib/lancamento-foto/codigo-boleto';
+import AvisoWhatsApp from '@/components/boletos/AvisoWhatsApp';
+import DetalheBoleto from '@/components/boletos/DetalheBoleto';
+import FormBoleto from '@/components/boletos/FormBoleto';
+import FormPagamento from '@/components/boletos/FormPagamento';
 import { useUnit } from '@/contexts/UnitContext';
 import { useDateRange } from '@/contexts/DateRangeContext';
+import { useNotificacoes } from '@/contexts/NotificacoesContext';
+import { usePermissoes } from '@/contexts/PermissoesContext';
+import {
+  DIAS_LANCADOS, DIAS_SEMANA, dataLancamento, diaSemana, procurar, separar, situacao, somar, textoAviso, textoPrazo,
+  type Boleto, type Visao,
+} from '@/lib/boletos';
 import { createClient } from '@/lib/supabase/client';
+import { buscarTudo } from '@/lib/supabase/buscar-tudo';
 import { exportToXlsx } from '@/lib/exportXlsx';
+import { formatCurrency, formatDate, hojeISO, somarDias } from '@/lib/utils';
 
 const CATEGORIAS_BOLETO_FALLBACK = [
   { nome: 'Insumos',        subs: ['Mercearia','Laticínios','Carnes','Bebidas','Confeitaria','Embalagens'] },
@@ -22,7 +37,7 @@ const CATEGORIAS_BOLETO_FALLBACK = [
 
 const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 
-const CORES_BG_BADGE = [
+const CORES_UNIDADE = [
   'bg-amber-50 text-amber-700 ring-1 ring-amber-600/20',
   'bg-blue-50 text-blue-700 ring-1 ring-blue-600/20',
   'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20',
@@ -30,1060 +45,455 @@ const CORES_BG_BADGE = [
   'bg-red-50 text-red-700 ring-1 ring-red-600/20',
 ];
 
-const HOJE = new Date().toISOString().split('T')[0];
+const VISOES: Visao[] = ['vencidos', 'hoje', 'semana', 'avencer', 'lancados', 'pagos', 'todos'];
+const POR_PAGINA = 40;
 
-function calcStatus(b: any): 'pago' | 'pendente' | 'vencido' {
-  if (b.status === 'pago') return 'pago';
-  return b.vencimento && b.vencimento < HOJE ? 'vencido' : 'pendente';
-}
+type Janela = { tipo: 'novo' } | { tipo: 'exportar' } | { tipo: 'aviso' }
+  | { tipo: 'editar' | 'excluir'; boleto: Boleto } | { tipo: 'pagar'; boletos: Boleto[] };
 
-function FornecedorAutocomplete({
-  value, onChange, fornecedoresDB, fornExtras, onAddFornecedor,
-}: {
-  value: string; onChange: (v: string) => void;
-  fornecedoresDB: any[]; fornExtras: { nome: string; categoria: string }[];
-  onAddFornecedor: (nome: string, cat: string) => void;
-}) {
-  const [query, setQuery]       = useState('');
-  const [aberto, setAberto]     = useState(false);
-  const [novoMode, setNovoMode] = useState(false);
-  const [novoNome, setNovoNome] = useState('');
-  const [novaCat, setNovaCat]   = useState('Mercearia');
-  const inputRef                = useRef<HTMLInputElement>(null);
-  const containerRef            = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function handle(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) setAberto(false);
-    }
-    document.addEventListener('click', handle);
-    return () => document.removeEventListener('click', handle);
-  }, []);
-
-  const todos = useMemo(() => [
-    ...fornecedoresDB,
-    ...fornExtras.map((f, i) => ({ id: `extra-${i}`, nome: f.nome, categoria: f.categoria })),
-  ], [fornecedoresDB, fornExtras]);
-
-  const resultados = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return todos.slice(0, 8);
-    return todos.filter(f => f.nome.toLowerCase().includes(q)).slice(0, 8);
-  }, [query, todos]);
-
-  function handleClear() { onChange(''); setQuery(''); setTimeout(() => inputRef.current?.focus(), 50); }
-  function handleAdd() {
-    if (!novoNome.trim()) return;
-    onAddFornecedor(novoNome.trim(), novaCat);
-    onChange(novoNome.trim());
-    setNovoMode(false); setAberto(false); setQuery(''); setNovoNome('');
+/** Muda o endereço sem recarregar: assim o botão "voltar" do celular fecha o boleto aberto. */
+function irPara(params: { ver?: string | null; boleto?: string | null }, empilhar: boolean) {
+  const url = new URL(window.location.href);
+  for (const [k, v] of Object.entries(params)) {
+    if (v) url.searchParams.set(k, v); else url.searchParams.delete(k);
   }
-
-  if (value) {
-    return (
-      <span className="inline-flex items-center gap-2 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg px-3 py-2 text-sm font-medium">
-        <Truck size={14} />{value}
-        <button onClick={handleClear} className="ml-1 text-amber-400 hover:text-amber-700"><X size={12} /></button>
-      </span>
-    );
-  }
-
-  return (
-    <div ref={containerRef} className="relative">
-      <div className="relative">
-        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-        <input ref={inputRef} type="text" placeholder="Digite para buscar o fornecedor…" value={query}
-          onChange={e => { setQuery(e.target.value); setAberto(true); setNovoMode(false); }}
-          onFocus={() => setAberto(true)}
-          className="w-full pl-9 pr-4 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500" />
-      </div>
-      {aberto && (
-        <div className="absolute z-50 w-full mt-1 bg-white rounded-xl border border-gray-200 shadow-lg overflow-hidden">
-          {resultados.length > 0 ? (
-            <>
-              <ul className="py-1 max-h-44 overflow-y-auto">
-                {resultados.map((f, i) => (
-                  <li key={i}>
-                    <button onClick={e => { e.stopPropagation(); onChange(f.nome); setAberto(false); setQuery(''); }}
-                      className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-amber-50 text-left transition-colors">
-                      <Truck size={14} className="text-blue-500 flex-shrink-0" />
-                      <div>
-                        <p className="text-sm font-medium text-gray-900">{f.nome}</p>
-                        <p className="text-xs text-gray-400">{f.categoria}</p>
-                      </div>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <div className="border-t border-gray-100 px-4 py-2">
-                <button onClick={e => { e.stopPropagation(); setNovoMode(true); setAberto(false); setNovoNome(query); }}
-                  className="text-xs text-amber-700 font-medium flex items-center gap-1 hover:text-amber-900">
-                  <Plus size={12} /> Cadastrar fornecedor
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="p-4">
-              <p className="text-sm text-gray-500 mb-3">Nenhum resultado para <strong>"{query}"</strong></p>
-              <button onClick={e => { e.stopPropagation(); setNovoMode(true); setAberto(false); setNovoNome(query); }}
-                className="flex items-center gap-2 text-sm font-medium text-white bg-amber-600 hover:bg-amber-700 px-4 py-2 rounded-lg transition-colors">
-                <Plus size={14} /> Cadastrar fornecedor
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-      {novoMode && (
-        <div className="mt-2 p-4 bg-blue-50 border border-blue-200 rounded-xl space-y-3">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-semibold text-blue-900 flex items-center gap-2"><Truck size={14} /> Novo fornecedor</p>
-            <button onClick={() => setNovoMode(false)} className="text-blue-400 hover:text-blue-700"><X size={14} /></button>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Nome *</label>
-              <input type="text" value={novoNome} onChange={e => setNovoNome(e.target.value)} autoFocus placeholder="Ex: Moinho ABC"
-                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">Categoria</label>
-              <select value={novaCat} onChange={e => setNovaCat(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white">
-                {['Mercearia','Laticínios','Carnes','Bebidas','Confeitaria','Embalagens'].map(c => <option key={c}>{c}</option>)}
-              </select>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 pt-1">
-            <button onClick={handleAdd} disabled={!novoNome.trim()}
-              className="px-4 py-2 text-sm font-medium text-white rounded-lg disabled:opacity-50 bg-blue-600 hover:bg-blue-700 transition-colors">
-              Cadastrar e selecionar
-            </button>
-            <button onClick={() => setNovoMode(false)} className="px-3 py-2 text-sm text-gray-600 hover:text-gray-900">Cancelar</button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-interface ProdutoNota {
-  id: string;
-  produto: string;
-  quantidade: number | null;
-  unidade: string | null;
-  valor_unitario: number | null;
-  valor_total: number;
-  categoria: string | null;
-  ajuste_automatico?: string | null;
-  numero_nota?: string | null;
-  data: string;
-}
-
-interface BoletoResumo {
-  id: string;
-  unidade_id: string;
-  fornecedor: string;
-  valor: number;
-  vencimento: string;
-  status: string | null;
-  vinculado_compra: boolean | null;
-  nota_id?: string | null;
-  codigo_barras?: string | null;
-  numero_nota?: string | null;
-}
-
-async function buscarDetalheBoleto(b: BoletoResumo) {
-  const supabase = createClient();
-  const consulta = b.nota_id
-    ? supabase.from('compras').select('*').eq('nota_id', b.nota_id)
-    : supabase.from('compras').select('*').eq('unidade_id', b.unidade_id).eq('fornecedor', b.fornecedor).eq('data', b.vencimento);
-  const [produtos, parcelas] = await Promise.all([
-    b.nota_id || b.vinculado_compra ? consulta.order('produto') : Promise.resolve({ data: [], error: null }),
-    b.nota_id
-      ? supabase.from('boletos').select('id, valor, vencimento, status').eq('nota_id', b.nota_id).order('vencimento')
-      : Promise.resolve({ data: [], error: null }),
-  ]);
-  return {
-    produtos: (produtos.data ?? []) as ProdutoNota[],
-    parcelas: (parcelas.data ?? []) as { id: string; valor: number; vencimento: string; status: string | null }[],
-    erro: produtos.error?.message ?? null,
-    aproximado: !b.nota_id,
-  };
-}
-
-type DetalheBoleto = Awaited<ReturnType<typeof buscarDetalheBoleto>>;
-
-function PainelProdutosBoleto({ boleto, detalhe }: { boleto: BoletoResumo; detalhe: DetalheBoleto | null }) {
-  const [copiado, setCopiado] = useState(false);
-  const codigoRef = useRef<HTMLInputElement>(null);
-  const codigo = boleto.codigo_barras ?? '';
-
-  async function copiar() {
-    try {
-      await navigator.clipboard.writeText(codigo);
-    } catch {
-      codigoRef.current?.select();
-      document.execCommand?.('copy');
-    }
-    setCopiado(true);
-    setTimeout(() => setCopiado(false), 2000);
-  }
-
-  const total = detalhe ? detalhe.produtos.reduce((s, p) => s + Number(p.valor_total || 0), 0) : 0;
-  const numeroNota = boleto.numero_nota || detalhe?.produtos.find(p => p.numero_nota)?.numero_nota;
-
-  return (
-    <div className="bg-purple-50/40 border-t border-purple-100 px-6 py-4 space-y-3">
-      {codigo && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Barcode size={15} className="text-gray-500" />
-          <span className="text-xs font-semibold text-gray-500 uppercase">Código de barras</span>
-          <input
-            ref={codigoRef}
-            readOnly
-            value={formatarCodigo(codigo)}
-            onFocus={e => e.currentTarget.select()}
-            className="flex-1 min-w-[260px] font-mono text-xs bg-white border border-gray-200 rounded-lg px-2 py-1.5 text-gray-800"
-          />
-          <button onClick={copiar} className="flex items-center gap-1 text-xs font-semibold text-purple-700 bg-white border border-purple-200 hover:bg-purple-50 px-3 py-1.5 rounded-lg">
-            <Copy size={12} /> {copiado ? 'Copiado!' : 'Copiar'}
-          </button>
-        </div>
-      )}
-
-      {!detalhe ? (
-        <p className="text-xs text-gray-400">Carregando produtos…</p>
-      ) : detalhe.erro ? (
-        <p className="text-xs text-red-600">Não consegui carregar os produtos: {detalhe.erro}</p>
-      ) : detalhe.produtos.length === 0 ? (
-        <p className="text-xs text-gray-500">Nenhum produto ligado a este boleto.</p>
-      ) : (
-        <div className="space-y-2">
-          <p className="text-xs font-semibold text-gray-600 flex items-center gap-1.5">
-            <Package size={13} /> {detalhe.produtos.length} produto{detalhe.produtos.length > 1 ? 's' : ''} da nota
-            {numeroNota && <span className="text-gray-400 font-normal">· NF {numeroNota}</span>}
-            <span className="text-gray-400 font-normal">· {formatDate(detalhe.produtos[0].data)}</span>
-            {detalhe.aproximado && <span className="text-gray-400 font-normal">(ligados por fornecedor e data)</span>}
-          </p>
-          <div className="overflow-x-auto bg-white rounded-lg border border-gray-200">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-gray-50 text-gray-500">
-                  <th className="text-left px-3 py-2 font-semibold">Produto</th>
-                  <th className="text-left px-3 py-2 font-semibold">Categoria</th>
-                  <th className="text-right px-3 py-2 font-semibold">Qtd</th>
-                  <th className="text-right px-3 py-2 font-semibold">Valor Unit.</th>
-                  <th className="text-right px-3 py-2 font-semibold">Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {detalhe.produtos.map(p => (
-                  <tr key={p.id}>
-                    <td className="px-3 py-1.5 text-gray-800">
-                      {p.produto}
-                      {p.ajuste_automatico && <span className="block text-[10px] font-semibold text-red-600">✎ ajustado: {p.ajuste_automatico}</span>}
-                    </td>
-                    <td className="px-3 py-1.5 text-gray-500">{p.categoria}</td>
-                    <td className={`px-3 py-1.5 text-right tabular-nums ${p.ajuste_automatico && /quantidade/i.test(p.ajuste_automatico) ? 'text-red-600 font-semibold' : 'text-gray-700'}`}>
-                      {p.quantidade != null ? Number(p.quantidade).toLocaleString('pt-BR', { maximumFractionDigits: 3 }) : '—'} {p.unidade}
-                    </td>
-                    <td className={`px-3 py-1.5 text-right tabular-nums ${p.ajuste_automatico && /unit/i.test(p.ajuste_automatico) ? 'text-red-600 font-semibold' : 'text-gray-700'}`}>
-                      {p.valor_unitario != null ? formatCurrency(Number(p.valor_unitario)) : '—'}
-                    </td>
-                    <td className="px-3 py-1.5 text-right tabular-nums font-semibold text-gray-900">{formatCurrency(Number(p.valor_total))}</td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr className="bg-gray-50">
-                  <td colSpan={4} className="px-3 py-2 font-semibold text-gray-700">Total dos produtos</td>
-                  <td className="px-3 py-2 text-right tabular-nums font-bold text-gray-900">{formatCurrency(total)}</td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {detalhe && detalhe.parcelas.length > 1 && (
-        <p className="text-xs text-gray-600">
-          Esta nota foi paga em {detalhe.parcelas.length} boletos:{' '}
-          {detalhe.parcelas.map(p => `${formatDate(p.vencimento)} ${formatCurrency(Number(p.valor))}${p.status === 'pago' ? ' (pago)' : ''}`).join(' · ')}
-        </p>
-      )}
-    </div>
-  );
+  if (empilhar) window.history.pushState({ boletoAberto: true }, '', url);
+  else window.history.replaceState({ boletoAberto: params.boleto !== null && !!window.history.state?.boletoAberto }, '', url);
 }
 
 export default function BoletosPage() {
-  const [listaBoletos, setListaBoletos]   = useState<any[]>([]);
-  const [fornecedoresDB, setFornecedoresDB] = useState<any[]>([]);
-  const [categoriasBoletoDB, setCategoriasBoletoDB] = useState<{ nome: string; subcategorias: string[] }[]>([]);
-  const [carregando, setCarregando]       = useState(true);
-  const [salvando, setSalvando]           = useState(false);
-  const [erro, setErro]                   = useState('');
-  const [filtroStatus, setFiltroStatus]   = useState<'todos' | 'pendente' | 'vencido' | 'pago'>('todos');
-  const { filtroUnidade, unidades }        = useUnit();
-  const { mesInicio, mesFim, ano }         = useDateRange();
+  return (
+    <Suspense fallback={<Header title="Gestão de Boletos" />}>
+      <GestaoBoletos />
+    </Suspense>
+  );
+}
 
-  const periodoLabel = mesInicio === mesFim
-    ? `${MESES[mesInicio]} ${ano}`
-    : `${MESES[mesInicio]}–${MESES[mesFim]} ${ano}`;
+function GestaoBoletos() {
+  const params = useSearchParams();
+  const { filtroUnidade, unidades }  = useUnit();
+  const { mesInicio, mesFim, ano }   = useDateRange();
+  const { recarregar: recarregarSininho } = useNotificacoes();
+  const { abasVisiveis, unidadeRestrita } = usePermissoes();
 
-  const inRange = (dataStr: string) => {
-    if (!dataStr) return false;
-    const [y, m] = dataStr.split('-').map(Number);
-    return y === ano && (m - 1) >= mesInicio && (m - 1) <= mesFim;
-  };
+  const listaRef = useRef<HTMLElement>(null);
+  const [boletos, setBoletos]           = useState<Boleto[]>([]);
+  const [fornecedoresDB, setFornecedoresDB] = useState<{ id: string; nome: string; categoria: string }[]>([]);
+  const [fornExtras, setFornExtras]     = useState<{ nome: string; categoria: string }[]>([]);
+  const [categoriasDB, setCategoriasDB] = useState<{ nome: string; subs: string[] }[]>([]);
+  const [carregando, setCarregando]     = useState(true);
+  const [erroCarga, setErroCarga]       = useState('');
+  const [hoje, setHoje]                 = useState(() => hojeISO());
 
-  const categoriasBoletoDyn = useMemo(() => {
-    if (categoriasBoletoDB.length === 0) return CATEGORIAS_BOLETO_FALLBACK;
-    return categoriasBoletoDB.map(c => ({ nome: c.nome, subs: c.subcategorias || [] }));
-  }, [categoriasBoletoDB]);
+  const [busca, setBusca]               = useState('');
+  const [limite, setLimite]             = useState(POR_PAGINA);
+  const [selecao, setSelecao]           = useState<Set<string> | null>(null); // null = não está selecionando
+  const [janela, setJanela]             = useState<Janela | null>(null);
+  const [excluindo, setExcluindo]       = useState(false);
+  const [erroExcluir, setErroExcluir]   = useState('');
+  const [expUnit, setExpUnit]           = useState('todas');
 
-  function getUnitBadge(unidade_id: string) {
-    const idx = unidades.findIndex(u => u.id === unidade_id);
-    const nome = unidades[idx]?.nome ?? unidade_id;
-    const cor  = CORES_BG_BADGE[idx >= 0 ? idx % CORES_BG_BADGE.length : 0];
-    return { nome, cor };
-  }
-  const [modalOpen, setModalOpen]         = useState(false);
-  const [editModalOpen, setEditModalOpen] = useState(false);
-  const [editingBoleto, setEditingBoleto] = useState<any>(null);
-  const [salvandoEdit, setSalvandoEdit]   = useState(false);
-  const [erroEdit, setErroEdit]           = useState('');
-  const [fornExtras, setFornExtras]       = useState<{ nome: string; categoria: string }[]>([]);
-  const [pagandoBoleto, setPagandoBoleto]   = useState<any>(null);
-  const [formValorPago, setFormValorPago]   = useState('');
-  const [salvandoPagamento, setSalvandoPagamento] = useState(false);
-  const [expOpen, setExpOpen]               = useState(false);
-  const [expUnit, setExpUnit]               = useState('todas');
-  const [confirmDelete, setConfirmDelete]   = useState<any>(null);
-  const [boletoAberto, setBoletoAberto]     = useState<string | null>(null);
-  const [detalhes, setDetalhes]             = useState<Record<string, DetalheBoleto>>({});
-
-  function alternarDetalhe(b: BoletoResumo) {
-    if (boletoAberto === b.id) { setBoletoAberto(null); return; }
-    setBoletoAberto(b.id);
-    buscarDetalheBoleto(b).then(d => setDetalhes(prev => ({ ...prev, [b.id]: d })));
-  }
-  const [excluindo, setExcluindo]           = useState(false);
-  // Campos do formulário
-  const [formUnidade, setFormUnidade]   = useState('');
-  const [formForn, setFormForn]         = useState('');
-  const [formCat, setFormCat]           = useState('');
-  const [formSubCat, setFormSubCat]     = useState('');
-  const [formValor, setFormValor]       = useState('');
-  const [formVenc, setFormVenc]         = useState('');
-  const [formStatus, setFormStatus]     = useState('pendente');
-  const [formVinculado, setFormVinculado] = useState(false);
-
-  async function carregarDados(anoFiltro = ano) {
+  const carregar = useCallback(async () => {
     const supabase = createClient();
-    const [{ data: boletosData }, { data: fornData }, { data: catBol }] = await Promise.all([
-      supabase.from('boletos').select('*')
-        .gte('vencimento', `${anoFiltro}-01-01`)
-        .lte('vencimento', `${anoFiltro}-12-31`)
-        .order('vencimento', { ascending: true }),
+    const [bol, { data: forn }, { data: cats }] = await Promise.all([
+      buscarTudo<Boleto>((de, ate) => supabase.from('boletos').select('*').order('vencimento').order('id').range(de, ate)),
       supabase.from('fornecedores').select('*').order('nome'),
       supabase.from('categorias_boleto').select('nome, subcategorias').order('nome'),
     ]);
-    setListaBoletos(boletosData || []);
-    setFornecedoresDB(fornData || []);
-    setCategoriasBoletoDB((catBol || []) as { nome: string; subcategorias: string[] }[]);
+    setErroCarga(bol.error?.message ?? '');
+    if (!bol.error) setBoletos(bol.data);
+    setFornecedoresDB(forn ?? []);
+    setCategoriasDB((cats ?? []).map(c => ({ nome: c.nome as string, subs: (c.subcategorias as string[]) ?? [] })));
+    setHoje(hojeISO());
     setCarregando(false);
+  }, []);
+
+  useEffect(() => { carregar(); }, [carregar]);
+
+  // Celular fica dias com a tela aberta: ao voltar, atualiza os boletos e o "hoje"
+  useEffect(() => {
+    const aoVoltar = () => { if (document.visibilityState === 'visible') carregar(); };
+    document.addEventListener('visibilitychange', aoVoltar);
+    return () => document.removeEventListener('visibilitychange', aoVoltar);
+  }, [carregar]);
+
+  const periodoLabel = mesInicio === mesFim ? `${MESES[mesInicio]}/${ano}` : `${MESES[mesInicio]} a ${MESES[mesFim]}/${ano}`;
+
+  const daUnidade = useMemo(
+    () => (filtroUnidade === 'todas' ? boletos : boletos.filter(b => b.unidade_id === filtroUnidade)),
+    [boletos, filtroUnidade],
+  );
+  const noPeriodo = useCallback((data: string | null) => {
+    if (!data) return false;
+    const [a, m] = data.split('-').map(Number);
+    return a === ano && m - 1 >= mesInicio && m - 1 <= mesFim;
+  }, [ano, mesInicio, mesFim]);
+  const listas = useMemo(() => separar(daUnidade, hoje, noPeriodo), [daUnidade, hoje, noPeriodo]);
+
+  const pedida = params.get('ver') as Visao | null;
+  const visao: Visao = pedida && VISOES.includes(pedida) ? pedida
+    : listas.vencidos.length > 0 ? 'vencidos' : 'semana';
+  const buscando = busca.trim() !== '';
+  const lista = useMemo(() => (buscando ? procurar(daUnidade, busca) : listas[visao]), [buscando, busca, daUnidade, listas, visao]);
+  const visiveis = lista.slice(0, limite);
+
+  const aberto = boletos.find(b => b.id === params.get('boleto') && (!unidadeRestrita || b.unidade_id === unidadeRestrita)) ?? null;
+  const parcelas = aberto?.nota_id ? boletos.filter(b => b.nota_id === aberto.nota_id) : [];
+
+  const abertosNaLista = lista.filter(b => b.status !== 'pago');
+  const selecionados = selecao ? abertosNaLista.filter(b => selecao.has(b.id)) : [];
+
+  const nomeUnidade = (id: string) => unidades.find(u => u.id === id)?.nome ?? id;
+  const corUnidade = (id: string) => CORES_UNIDADE[Math.max(0, unidades.findIndex(u => u.id === id)) % CORES_UNIDADE.length];
+  const podeLancarFoto = abasVisiveis.includes('/dashboard/lancamento-fotos');
+
+  function escolherVisao(v: Visao) {
+    irPara({ ver: v }, false);
+    setBusca(''); setLimite(POR_PAGINA); setSelecao(null);
+    // No celular a lista fica abaixo dos cartões: leva a pessoa até ela
+    if (window.innerWidth < 1024) requestAnimationFrame(() => listaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
-
-  useEffect(() => { carregarDados(ano); }, [ano]);
-
-  function handleExportBoletos() {
-    const unidNome = (uid: string) => unidades.find(u => u.id === uid)?.nome ?? uid;
-    const rows = listaBoletos
-      .filter(b => (expUnit === 'todas' || b.unidade_id === expUnit) && inRange(b.vencimento))
-      .sort((a, b) => (a.vencimento ?? '').localeCompare(b.vencimento ?? ''))
-      .map(b => {
-        const juros = b.valor_pago != null ? Number(b.valor_pago) - Number(b.valor) : null;
-        return {
-          'Fornecedor':        b.fornecedor ?? '',
-          'Categoria':         b.categoria ?? '',
-          'Sub Categoria':     b.sub_categoria ?? '',
-          'Unidade':           unidNome(b.unidade_id),
-          'Valor (R$)':        Number(b.valor) || 0,
-          'Valor Pago (R$)':   b.valor_pago != null ? Number(b.valor_pago) : '',
-          'Juros/Multa (R$)':  juros != null && juros > 0 ? juros : '',
-          'Vencimento':        b.vencimento ?? '',
-          'Status':            calcStatus(b),
-        };
-      });
-    const label = expUnit === 'todas' ? 'Todas' : (unidades.find(u => u.id === expUnit)?.nome ?? expUnit);
-    exportToXlsx(rows, `boletos_${label}_${periodoLabel.replace(/[–\s]/g, '_')}`);
-    setExpOpen(false);
+  function abrir(id: string) { irPara({ boleto: id }, !aberto); }
+  function fecharDetalhe() {
+    if (window.history.state?.boletoAberto) window.history.back();
+    else irPara({ boleto: null }, false);
   }
-
-  const lista = listaBoletos.filter(b => {
-    const statusComp   = calcStatus(b);
-    const matchStatus  = filtroStatus === 'todos' || statusComp === filtroStatus;
-    const matchUnidade = filtroUnidade === 'todas' || b.unidade_id === filtroUnidade;
-    const matchData    = inRange(b.vencimento);
-    return matchStatus && matchUnidade && matchData;
-  });
-
-  const boletosUni = filtroUnidade === 'todas' ? listaBoletos : listaBoletos.filter(b => b.unidade_id === filtroUnidade);
-  const vencidos      = boletosUni.filter(b => calcStatus(b) === 'vencido');
-  const aVencer       = boletosUni.filter(b => calcStatus(b) === 'pendente');
-  const totalPendente = boletosUni.filter(b => calcStatus(b) !== 'pago').reduce((a, b) => a + Number(b.valor), 0);
-  const totalJuros    = boletosUni
-    .filter(b => calcStatus(b) === 'pago' && b.valor_pago != null)
-    .reduce((a, b) => a + (Number(b.valor_pago) - Number(b.valor)), 0);
-
-  function handleSubCat(sub: string) {
-    setFormSubCat(sub);
-    const cat = categoriasBoletoDyn.find(c => c.subs.includes(sub));
-    setFormCat(cat?.nome ?? '');
-  }
-
-  function handleOpenModal() {
-    const defaultUnit = filtroUnidade !== 'todas' ? filtroUnidade : (unidades[0]?.id ?? '');
-    setFormUnidade(defaultUnit);
-    setFormForn(''); setFormCat(''); setFormSubCat(''); setFormValor('');
-    setFormVenc(''); setFormStatus('pendente'); setFormVinculado(false); setErro('');
-    setModalOpen(true);
-  }
-
-  async function handleSalvar() {
-    if (!formForn) { setErro('Selecione um fornecedor.'); return; }
-    if (!formValor || parseFloat(formValor) <= 0) { setErro('Informe o valor.'); return; }
-    if (!formVenc) { setErro('Informe o vencimento.'); return; }
-    setSalvando(true); setErro('');
-    const supabase = createClient();
-    const { error } = await supabase.from('boletos').insert({
-      id: `b-${Date.now()}`,
-      unidade_id: formUnidade,
-      fornecedor: formForn,
-      categoria: formCat || 'Outros',
-      sub_categoria: formSubCat || '',
-      valor: parseFloat(formValor),
-      vencimento: formVenc,
-      status: formStatus,
-      vinculado_compra: formVinculado,
+  function alternarSelecao(id: string) {
+    setSelecao(prev => {
+      const nova = new Set(prev);
+      if (nova.has(id)) nova.delete(id); else nova.add(id);
+      return nova;
     });
-    if (error) { setErro('Erro ao salvar: ' + error.message); setSalvando(false); return; }
-    await carregarDados();
-    setSalvando(false);
-    setModalOpen(false);
+  }
+  async function depoisDeSalvar() {
+    // Mantém na lista em que a pessoa estava, mesmo que ela tenha esvaziado
+    if (!pedida) irPara({ ver: visao }, false);
+    await Promise.all([carregar(), recarregarSininho()]);
+    setSelecao(null);
+    setJanela(null);
   }
 
-  function handleMarcarPago(boleto: any) {
-    setPagandoBoleto(boleto);
-    setFormValorPago(String(boleto.valor || ''));
-  }
-
-  async function handleConfirmarPagamento() {
-    if (!pagandoBoleto) return;
-    setSalvandoPagamento(true);
-    const supabase = createClient();
-    await supabase.from('boletos').update({
-      status: 'pago',
-      data_pagamento: new Date().toISOString().split('T')[0],
-      valor_pago: parseFloat(formValorPago) || Number(pagandoBoleto.valor),
-    }).eq('id', pagandoBoleto.id);
-    await carregarDados();
-    setSalvandoPagamento(false);
-    setPagandoBoleto(null);
-    setFormValorPago('');
-  }
-
-  function handleOpenEditar(boleto: any) {
-    setEditingBoleto(boleto);
-    setFormUnidade(boleto.unidade_id || unidades[0]?.id || '');
-    setFormForn(boleto.fornecedor || '');
-    setFormCat(boleto.categoria || '');
-    setFormSubCat(boleto.sub_categoria || '');
-    setFormValor(String(boleto.valor || ''));
-    setFormVenc(boleto.vencimento || '');
-    setFormStatus(boleto.status || 'pendente');
-    setFormVinculado(!!boleto.vinculado_compra);
-    setFormValorPago(boleto.valor_pago ? String(boleto.valor_pago) : '');
-    setErroEdit('');
-    setEditModalOpen(true);
-  }
-
-  async function handleSalvarEdicao() {
-    if (!formForn) { setErroEdit('Selecione um fornecedor.'); return; }
-    if (!formValor || parseFloat(formValor) <= 0) { setErroEdit('Informe o valor.'); return; }
-    if (!formVenc) { setErroEdit('Informe o vencimento.'); return; }
-    setSalvandoEdit(true); setErroEdit('');
-    const supabase = createClient();
-    const { error } = await supabase.from('boletos').update({
-      unidade_id: formUnidade,
-      fornecedor: formForn,
-      categoria: formCat || 'Outros',
-      sub_categoria: formSubCat || '',
-      valor: parseFloat(formValor),
-      vencimento: formVenc,
-      status: formStatus,
-      vinculado_compra: formVinculado,
-      valor_pago: formStatus === 'pago'
-        ? (formValorPago ? parseFloat(formValorPago) : parseFloat(formValor))
-        : null,
-    }).eq('id', editingBoleto.id);
-    if (error) { setErroEdit('Erro ao salvar: ' + error.message); setSalvandoEdit(false); return; }
-    await carregarDados();
-    setSalvandoEdit(false);
-    setEditModalOpen(false);
-    setEditingBoleto(null);
-  }
-
-  async function handleExcluir() {
-    if (!confirmDelete) return;
-    setExcluindo(true);
-    const supabase = createClient();
-    const { error } = await supabase.from('boletos').delete().eq('id', confirmDelete.id);
-    if (error) { alert('Erro ao excluir: ' + error.message); setExcluindo(false); return; }
-    setListaBoletos(prev => prev.filter(b => b.id !== confirmDelete.id));
-    setConfirmDelete(null);
+  async function excluir(b: Boleto) {
+    setExcluindo(true); setErroExcluir('');
+    const { data, error } = await createClient().from('boletos').delete().eq('id', b.id).select('id');
     setExcluindo(false);
+    if (error || !data?.length) {
+      setErroExcluir('Não consegui excluir: ' + (error?.message ?? 'seu usuário não tem permissão.'));
+      return;
+    }
+    if (aberto) fecharDetalhe();
+    await depoisDeSalvar();
   }
 
-  async function handleAddFornecedorDB(nome: string, cat: string) {
+  async function adicionarFornecedor(nome: string, cat: string) {
     setFornExtras(prev => [...prev, { nome, categoria: cat }]);
-    const supabase = createClient();
-    const { error } = await supabase.from('fornecedores').insert({ id: `forn-${Date.now()}`, nome, categoria: cat, ativo: true });
+    const { error } = await createClient().from('fornecedores').insert({ id: `forn-${Date.now()}`, nome, categoria: cat, ativo: true });
     if (error) {
       alert('Erro ao salvar fornecedor: ' + error.message);
       setFornExtras(prev => prev.filter(f => f.nome !== nome));
-      return;
     }
-    const { data } = await supabase.from('fornecedores').select('*').order('nome');
-    if (data) setFornecedoresDB(data);
+  }
+
+  function exportar() {
+    const linhas = boletos
+      .filter(b => (expUnit === 'todas' || b.unidade_id === expUnit) && noPeriodo(b.vencimento))
+      .map(b => {
+        const juros = b.valor_pago != null ? Number(b.valor_pago) - Number(b.valor) : 0;
+        return {
+          'Fornecedor':         b.fornecedor ?? '',
+          'Categoria':          b.categoria ?? '',
+          'Sub Categoria':      b.sub_categoria ?? '',
+          'Unidade':            nomeUnidade(b.unidade_id),
+          'Nota Fiscal':        b.numero_nota ?? '',
+          'Lançamento':         dataLancamento(b) ?? '',
+          'Vencimento':         b.vencimento ?? '',
+          'Valor (R$)':         Number(b.valor) || 0,
+          'Status':             situacao(b, hoje),
+          'Data do Pagamento':  b.data_pagamento ?? '',
+          'Valor Pago (R$)':    b.valor_pago != null ? Number(b.valor_pago) : '',
+          'Juros/Multa (R$)':   juros > 0 ? juros : '',
+        };
+      });
+    const quem = expUnit === 'todas' ? 'Todas' : nomeUnidade(expUnit);
+    exportToXlsx(linhas, `boletos_${quem}_${periodoLabel.replace(/[/\s]/g, '_')}`);
+    setJanela(null);
+  }
+
+  const cartoes: { v: Visao; nome: string; dica: string; Icone: typeof Clock; cor: string; ativo: string }[] = [
+    { v: 'vencidos', nome: 'Vencidos',         dica: 'passaram do dia',                                   Icone: AlertTriangle, cor: 'text-red-600',     ativo: 'border-red-500 bg-red-50' },
+    { v: 'hoje',     nome: 'Vencem hoje',      dica: formatDate(hoje).slice(0, 5),                        Icone: Clock,         cor: 'text-orange-600',  ativo: 'border-orange-500 bg-orange-50' },
+    { v: 'semana',   nome: 'Esta semana',      dica: `até ${formatDate(somarDias(hoje, DIAS_SEMANA)).slice(0, 5)}`, Icone: CalendarClock, cor: 'text-amber-700', ativo: 'border-amber-500 bg-amber-50' },
+    { v: 'avencer',  nome: 'Todos a vencer',   dica: 'de hoje em diante',                                 Icone: CalendarDays,  cor: 'text-amber-700',   ativo: 'border-amber-500 bg-amber-50' },
+    { v: 'lancados', nome: 'Lançados',         dica: `últimos ${DIAS_LANCADOS} dias`,                     Icone: FilePlus2,     cor: 'text-blue-700',    ativo: 'border-blue-500 bg-blue-50' },
+    { v: 'pagos',    nome: 'Pagos',            dica: periodoLabel,                                        Icone: CheckCircle2,  cor: 'text-green-700',   ativo: 'border-green-500 bg-green-50' },
+  ];
+  const titulo = buscando ? 'Resultado da busca'
+    : visao === 'todos' ? `Todos de ${periodoLabel}`
+    : cartoes.find(c => c.v === visao)!.nome;
+  const juros = !buscando && visao === 'pagos'
+    ? lista.reduce((s, b) => s + (b.valor_pago != null ? Number(b.valor_pago) - Number(b.valor) : 0), 0) : 0;
+
+  /** Título de grupo da lista: o dia do vencimento (ou do lançamento). */
+  function grupo(b: Boleto): string | null {
+    if (buscando || visao === 'pagos' || visao === 'todos') return null;
+    if (visao === 'lancados') { const d = dataLancamento(b); return d ? `Lançados em ${formatDate(d)}` : null; }
+    return b.vencimento ? diaSemana(b.vencimento) : 'Sem vencimento';
   }
 
   return (
     <>
       <Header title="Gestão de Boletos" />
-      <main className="flex-1 overflow-y-auto p-6 space-y-5">
+      <main className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-4">
 
-        {!carregando && vencidos.length > 0 && (
-          <div className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-3">
-            <div className="flex items-center gap-2">
-              <AlertCircle size={16} className="text-red-500 flex-shrink-0" />
-              <p className="text-sm font-semibold text-red-700">{vencidos.length} boleto{vencidos.length > 1 ? 's' : ''} vencido{vencidos.length > 1 ? 's' : ''} — regularize para evitar multas</p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {vencidos.map(v => {
-                const ub = getUnitBadge(v.unidade_id);
-                return (
-                  <div key={v.id} className="flex items-center gap-1.5 bg-white border border-red-200 rounded-lg px-3 py-1.5">
-                    <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${ub.cor}`}>{ub.nome}</span>
-                    <span className="text-xs text-gray-700 font-medium">{v.fornecedor}</span>
-                    <span className="text-xs text-red-600 font-semibold">{formatCurrency(Number(v.valor))}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {!carregando && aVencer.length > 0 && (
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3">
-            <div className="flex items-center gap-2">
-              <AlertCircle size={16} className="text-amber-500 flex-shrink-0" />
-              <p className="text-sm font-semibold text-amber-800">{aVencer.length} boleto{aVencer.length > 1 ? 's' : ''} pendente{aVencer.length > 1 ? 's' : ''} · {formatCurrency(aVencer.reduce((a, b) => a + Number(b.valor), 0))} no total</p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-              {aVencer.map(b => {
-                const ub = getUnitBadge(b.unidade_id);
-                return (
-                <div key={b.id} className="bg-white border border-amber-100 rounded-lg px-3 py-2.5 flex items-center gap-3">
-                  <span className={`flex-shrink-0 text-xs font-bold px-2.5 py-1 rounded-lg ${ub.cor}`}>{ub.nome}</span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-gray-900 truncate">{b.fornecedor}</p>
-                    <p className="text-xs text-gray-400">{b.sub_categoria} · vence {formatDate(b.vencimento)}</p>
-                  </div>
-                  <span className="text-sm font-bold text-gray-800 flex-shrink-0 tabular-nums">{formatCurrency(Number(b.valor))}</span>
-                </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="bg-white rounded-xl border border-gray-200 p-4">
-            <p className="text-xs text-gray-500 mb-1">Total em Aberto</p>
-            <p className="text-[1.4rem] leading-none font-display italic text-red-600">{formatCurrency(totalPendente)}</p>
-            <p className="text-xs text-gray-400 mt-1">Pendente + Vencido</p>
-          </div>
-          <div className="bg-white rounded-xl border border-gray-200 p-4">
-            <p className="text-xs text-gray-500 mb-1">A Vencer</p>
-            <p className="text-[1.4rem] leading-none font-display italic text-amber-600">{aVencer.length} boletos</p>
-            <p className="text-xs text-gray-400 mt-1">{formatCurrency(aVencer.reduce((a, b) => a + Number(b.valor), 0))}</p>
-          </div>
-          <div className="bg-white rounded-xl border border-gray-200 p-4">
-            <p className="text-xs text-gray-500 mb-1">Vencidos</p>
-            <p className="text-[1.4rem] leading-none font-display italic text-red-600">{vencidos.length} boletos</p>
-            <p className="text-xs text-gray-400 mt-1">{formatCurrency(vencidos.reduce((a, b) => a + Number(b.valor), 0))}</p>
-          </div>
-          <div className={`bg-white rounded-xl border p-4 ${totalJuros > 0 ? 'border-red-200 bg-red-50/30' : totalJuros < 0 ? 'border-green-200 bg-green-50/30' : 'border-gray-200'}`}>
-            <p className="text-xs text-gray-500 mb-1">Juros/Multas Pagos</p>
-            <p className={`text-[1.4rem] leading-none font-display italic ${totalJuros > 0 ? 'text-red-600' : totalJuros < 0 ? 'text-green-600' : 'text-gray-400'}`}>
-              {totalJuros !== 0 ? (totalJuros > 0 ? '+' : '') + formatCurrency(totalJuros) : '—'}
-            </p>
-            <p className="text-xs text-gray-400 mt-1">{totalJuros < 0 ? 'Descontos obtidos' : totalJuros > 0 ? 'Acima do valor original' : 'Nenhum registrado'}</p>
-          </div>
+        {/* Lançar e avisar */}
+        <div className="grid grid-cols-2 lg:flex gap-2 sm:gap-3">
+          {podeLancarFoto && (
+            <Link href="/dashboard/lancamento-fotos"
+              className="min-h-12 flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold text-white rounded-xl text-center" style={{ backgroundColor: '#D97706' }}>
+              <Camera size={18} className="flex-shrink-0" /> Lançar por foto
+            </Link>
+          )}
+          <button onClick={() => setJanela({ tipo: 'novo' })}
+            className={`min-h-12 flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl ${podeLancarFoto ? 'text-amber-800 bg-white border-2 border-amber-500' : 'text-white bg-amber-600'}`}>
+            <Plus size={18} className="flex-shrink-0" /> Lançar à mão
+          </button>
+          <button onClick={() => setJanela({ tipo: 'aviso' })} disabled={carregando}
+            className="min-h-12 flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold text-green-800 bg-white border border-green-300 rounded-xl disabled:opacity-50">
+            <MessageCircle size={18} className="flex-shrink-0" /> Avisar no WhatsApp
+          </button>
+          <button onClick={() => { setExpUnit(filtroUnidade); setJanela({ tipo: 'exportar' }); }}
+            className="min-h-12 flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl">
+            <Download size={18} className="flex-shrink-0" /> Baixar planilha
+          </button>
         </div>
 
-        <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-2 flex-wrap">
-              {(['todos','pendente','vencido','pago'] as const).map(s => (
-                <button key={s} onClick={() => setFiltroStatus(s)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors capitalize ${filtroStatus === s ? 'bg-amber-600 text-white' : 'text-gray-600 border border-gray-200 hover:bg-gray-50'}`}>
-                  {s === 'todos' ? 'Todos' : s.charAt(0).toUpperCase() + s.slice(1)}
+        {erroCarga && (
+          <div role="alert" className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700 flex flex-wrap items-center gap-3">
+            <span className="flex-1 min-w-48">Não consegui carregar os boletos: {erroCarga}</span>
+            <button onClick={() => carregar()} className="min-h-11 px-4 font-semibold border border-red-300 rounded-lg">Tentar de novo</button>
+          </div>
+        )}
+
+        {/* Resumo: cada cartão abre a sua lista */}
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(8.75rem,1fr))] md:grid-cols-3 xl:grid-cols-6 gap-2 sm:gap-3">
+          {cartoes.map(({ v, nome, dica, Icone, cor, ativo }) => {
+            const selecionado = !buscando && visao === v;
+            return (
+              <button key={v} onClick={() => escolherVisao(v)} aria-pressed={selecionado}
+                className={`text-left rounded-xl border-2 p-3 sm:p-4 transition-colors min-w-0 ${selecionado ? ativo : 'border-gray-200 bg-white hover:border-gray-300'}`}>
+                <span className={`flex items-center gap-1.5 text-sm font-semibold ${cor}`}>
+                  <Icone size={16} className="flex-shrink-0" /> {nome}
+                </span>
+                <span className="block text-2xl font-bold text-gray-900 tabular-nums mt-1">{carregando ? '…' : listas[v].length}</span>
+                <span className="block text-sm font-semibold text-gray-700 tabular-nums break-words">{carregando ? '' : formatCurrency(somar(listas[v]))}</span>
+                <span className="block text-xs text-gray-500">{dica}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Lista */}
+        <section ref={listaRef} className="bg-white rounded-xl border border-gray-200" aria-label={titulo}>
+          <div className="p-3 sm:p-4 border-b border-gray-100 space-y-3">
+            <div className="relative">
+              <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input value={busca} onChange={e => { setBusca(e.target.value); setLimite(POR_PAGINA); }}
+                placeholder="Buscar fornecedor, valor ou nota" aria-label="Buscar em todos os boletos"
+                className="w-full min-h-11 pl-10 pr-11 text-base sm:text-sm border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500" />
+              {busca && (
+                <button onClick={() => setBusca('')} aria-label="Limpar busca" className="absolute right-0 top-0 h-full w-11 flex items-center justify-center text-gray-500">
+                  <X size={18} />
                 </button>
-              ))}
-              {filtroUnidade !== 'todas' && (
-                <>
-                  <div className="w-px h-4 bg-gray-200" />
-                  <span className="flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200">
-                    <Building2 size={11} /> {unidades.find(u => u.id === filtroUnidade)?.nome ?? filtroUnidade}
-                  </span>
-                </>
               )}
             </div>
-            <button onClick={() => { setExpUnit(filtroUnidade); setExpOpen(true); }}
-              className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-gray-700 rounded-lg border border-gray-200 hover:bg-gray-50">
-              <Download size={15} /> Baixar .xlsx
-            </button>
-            <button onClick={handleOpenModal}
-              className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white rounded-lg" style={{ backgroundColor: '#D97706' }}>
-              <Plus size={15} /> Novo Boleto
-            </button>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <div className="flex-1 min-w-48">
+                <h2 className="text-lg font-bold text-gray-900">{titulo}</h2>
+                <p className="text-sm text-gray-600">
+                  {lista.length} boleto{lista.length !== 1 ? 's' : ''}, {formatCurrency(somar(lista))}
+                  {Math.abs(juros) >= 0.01 && ` · ${juros > 0 ? 'juros/multas' : 'descontos'}: ${formatCurrency(Math.abs(juros))}`}
+                </p>
+                {!buscando && (visao === 'pagos' || visao === 'todos') && (
+                  <p className="text-xs text-gray-500">Para ver outros meses, use o calendário no alto da tela.</p>
+                )}
+              </div>
+              {abertosNaLista.length > 1 && (
+                <button onClick={() => setSelecao(selecao ? null : new Set())}
+                  className="min-h-11 px-3 flex items-center gap-2 text-sm font-semibold text-green-800 border border-green-300 rounded-xl">
+                  {selecao ? <><X size={16} /> Cancelar seleção</> : <><ListChecks size={16} /> Pagar vários</>}
+                </button>
+              )}
+              {!buscando && visao !== 'todos' && (
+                <button onClick={() => escolherVisao('todos')} className="min-h-11 text-sm font-semibold text-gray-600 underline">Ver todos</button>
+              )}
+            </div>
           </div>
 
           {carregando ? (
-            <div className="py-16 text-center text-gray-400 text-sm">Carregando…</div>
+            <p className="py-16 text-center text-gray-500 text-sm">Carregando…</p>
+          ) : lista.length === 0 ? (
+            <p className="px-4 py-12 text-center text-gray-500 text-sm">
+              {buscando ? 'Nenhum boleto encontrado com essa busca.'
+                : visao === 'vencidos' ? 'Nenhum boleto vencido. Tudo em dia!'
+                : visao === 'hoje' ? 'Nenhum boleto vence hoje.'
+                : 'Nenhum boleto nesta lista.'}
+            </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-gray-100 bg-gray-50">
-                    {['Fornecedor','Categoria','Sub Categoria','Unidade','Valor','Valor Pago','Juros/Multa','Vencimento','Vínculo','Status','Ação'].map(h => (
-                      <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-50">
-                  {lista.map(b => {
-                    const ub = getUnitBadge(b.unidade_id);
-                    const statusComp = calcStatus(b);
-                    const temDetalhe = !!(b.nota_id || b.codigo_barras || b.vinculado_compra);
-                    const aberto = boletoAberto === b.id;
-                    return (
-                    <Fragment key={b.id}>
-                    <tr className={`hover:bg-gray-50 ${statusComp === 'vencido' ? 'bg-red-50/40' : ''} ${aberto ? 'bg-purple-50/40' : ''}`}>
-                      <td className="px-4 py-3 font-medium text-gray-900">
-                        <div
-                          className={`flex items-center gap-2 ${temDetalhe ? 'cursor-pointer' : ''}`}
-                          onClick={() => temDetalhe && alternarDetalhe(b)}
-                          title={temDetalhe ? 'Ver produtos e código de barras' : undefined}
-                        >
-                          {temDetalhe
-                            ? (aberto ? <ChevronDown size={14} className="text-purple-600 flex-shrink-0" /> : <ChevronRight size={14} className="text-gray-400 flex-shrink-0" />)
-                            : <span className="w-[14px] flex-shrink-0" />}
-                          {b.fornecedor}
-                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${ub.cor}`}>
-                            {ub.nome}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-gray-600">{b.categoria}</td>
-                      <td className="px-4 py-3 text-gray-500 text-xs">{b.sub_categoria}</td>
-                      <td className="px-4 py-3">
-                        <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${ub.cor}`}>
-                          {ub.nome}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 font-semibold text-gray-900 tabular-nums">{formatCurrency(Number(b.valor))}</td>
-                      <td className="px-4 py-3 tabular-nums text-sm">
-                        {b.valor_pago != null
-                          ? <span className="font-semibold text-gray-900">{formatCurrency(Number(b.valor_pago))}</span>
-                          : <span className="text-gray-300">—</span>}
-                      </td>
-                      <td className="px-4 py-3 tabular-nums text-sm">
-                        {b.valor_pago != null ? (() => {
-                          const juros = Number(b.valor_pago) - Number(b.valor);
-                          if (Math.abs(juros) < 0.01) return <span className="text-gray-400">—</span>;
-                          return (
-                            <span className={`font-semibold ${juros > 0 ? 'text-red-600' : 'text-green-600'}`}>
-                              {juros > 0 ? '+' : ''}{formatCurrency(juros)}
-                            </span>
-                          );
-                        })() : <span className="text-gray-300">—</span>}
-                      </td>
-                      <td className={`px-4 py-3 text-sm whitespace-nowrap ${b.status === 'vencido' ? 'text-red-600 font-medium' : 'text-gray-600'}`}>
-                        {formatDate(b.vencimento)}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-col items-start gap-1">
-                          {b.vinculado_compra && (
-                            <button
-                              onClick={() => alternarDetalhe(b)}
-                              className="inline-flex items-center gap-1 text-xs bg-purple-50 text-purple-700 px-2 py-0.5 rounded-full ring-1 ring-purple-600/20 hover:bg-purple-100 whitespace-nowrap"
-                            >
-                              <Link2 size={10} /> {aberto ? 'Fechar produtos' : 'Ver produtos'}
-                            </button>
-                          )}
-                          {b.codigo_barras && !b.vinculado_compra && (
-                            <button
-                              onClick={() => alternarDetalhe(b)}
-                              className="inline-flex items-center gap-1 text-xs bg-gray-50 text-gray-600 px-2 py-0.5 rounded-full ring-1 ring-gray-300 hover:bg-gray-100 whitespace-nowrap"
-                            >
-                              <Barcode size={10} /> Código
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3"><StatusBadge status={statusComp} /></td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
-                          <button onClick={() => handleOpenEditar(b)}
-                            title="Editar boleto"
-                            className="p-1.5 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors">
-                            <Pencil size={13} />
-                          </button>
-                          <button onClick={() => setConfirmDelete(b)}
-                            title="Excluir boleto"
-                            className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors">
-                            <Trash2 size={13} />
-                          </button>
-                          {statusComp !== 'pago' && (
-                            <button onClick={() => handleMarcarPago(b)}
-                              title="Marcar como pago"
-                              className="flex items-center gap-1 text-xs text-green-700 bg-green-50 hover:bg-green-100 border border-green-200 px-2.5 py-1 rounded-lg transition-colors">
-                              <CheckCircle2 size={12} /> Pago
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                    {aberto && (
-                      <tr>
-                        <td colSpan={11} className="p-0">
-                          <PainelProdutosBoleto boleto={b} detalhe={detalhes[b.id] ?? null} />
-                        </td>
-                      </tr>
+            <ul>
+              {visiveis.map((b, i) => {
+                const sit = situacao(b, hoje);
+                const lancado = dataLancamento(b);
+                const g = grupo(b);
+                const novoGrupo = g !== null && (i === 0 || grupo(visiveis[i - 1]) !== g);
+                const doGrupo = novoGrupo ? lista.filter(x => grupo(x) === g) : [];
+                const marcavel = selecao !== null && sit !== 'pago';
+                const marcado = marcavel && selecao.has(b.id);
+                return (
+                  <li key={b.id}>
+                    {novoGrupo && (
+                      <p className="px-3 sm:px-4 py-2 bg-gray-50 border-y border-gray-100 text-sm font-semibold text-gray-700 flex flex-wrap justify-between gap-x-4">
+                        <span>{g}</span>
+                        <span className="tabular-nums">{doGrupo.length > 1 && `${doGrupo.length} boletos, `}{formatCurrency(somar(doGrupo))}</span>
+                      </p>
                     )}
-                    </Fragment>
-                    );
-                  })}
-                  {lista.length === 0 && (
-                    <tr><td colSpan={11} className="px-4 py-10 text-center text-gray-400 text-sm">Nenhum boleto encontrado.</td></tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+                    <button
+                      onClick={() => (marcavel ? alternarSelecao(b.id) : abrir(b.id))}
+                      aria-pressed={marcavel ? marcado : undefined}
+                      className={`w-full text-left px-3 sm:px-4 py-3 flex items-center gap-3 border-b border-gray-100 transition-colors ${marcado ? 'bg-green-50' : 'hover:bg-gray-50 active:bg-gray-100'}`}>
+                      {marcavel && (
+                        <span className={`w-6 h-6 rounded-md border-2 flex-shrink-0 flex items-center justify-center ${marcado ? 'bg-green-600 border-green-600 text-white' : 'border-gray-400'}`}>
+                          {marcado && <CheckCircle2 size={16} />}
+                        </span>
+                      )}
+                      <span className="flex-1 min-w-0 flex flex-wrap items-center gap-x-6 gap-y-1">
+                        <span className="flex-1 basis-56 min-w-0">
+                          <span className="block text-base sm:text-sm font-semibold text-gray-900 break-words">{b.fornecedor || 'Sem fornecedor'}</span>
+                          <span className="block text-sm sm:text-xs text-gray-600">
+                            {[b.categoria, b.sub_categoria].filter(Boolean).join(' › ')}
+                          </span>
+                        </span>
+                        <span className="basis-44 text-sm sm:text-xs text-gray-600">
+                          <span className={`block font-semibold ${sit === 'vencido' ? 'text-red-600' : 'text-gray-800'}`}>
+                            {b.vencimento ? `Vencimento ${formatDate(b.vencimento)}` : 'Sem vencimento'}
+                          </span>
+                          {lancado && <span className="block">Lançado {formatDate(lancado)}</span>}
+                        </span>
+                        <span className="basis-40 lg:text-right">
+                          <span className="block text-lg sm:text-base font-bold text-gray-900 tabular-nums">{formatCurrency(Number(b.valor))}</span>
+                          {b.valor_pago != null && Math.abs(Number(b.valor_pago) - Number(b.valor)) >= 0.01 && (
+                            <span className="block text-xs text-gray-600">pago {formatCurrency(Number(b.valor_pago))}</span>
+                          )}
+                        </span>
+                        <span className="flex flex-wrap items-center gap-2 lg:w-64">
+                          <StatusBadge status={sit} />
+                          {sit !== 'pago' && b.vencimento && (
+                            <span className={`text-xs font-semibold ${sit === 'vencido' ? 'text-red-600' : 'text-amber-700'}`}>{textoPrazo(b.vencimento, hoje)}</span>
+                          )}
+                          {filtroUnidade === 'todas' && (
+                            <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${corUnidade(b.unidade_id)}`}>{nomeUnidade(b.unidade_id)}</span>
+                          )}
+                        </span>
+                      </span>
+                      {!marcavel && <ChevronRight size={20} className="text-gray-400 flex-shrink-0" />}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           )}
-        </div>
-
-        <div className="flex items-center gap-2 text-xs text-gray-400">
-          <Link2 size={12} />
-          <span>Boletos marcados com <strong className="text-purple-600">Compra</strong> estão vinculados a uma compra de insumo — não entram como despesa duplicada na DRE.</span>
-        </div>
+          {lista.length > limite && (
+            <button onClick={() => setLimite(l => l + POR_PAGINA)} className="w-full min-h-12 text-sm font-semibold text-amber-800 hover:bg-amber-50 rounded-b-xl">
+              Mostrar mais ({lista.length - limite} restantes)
+            </button>
+          )}
+        </section>
       </main>
 
-      {/* Modal de edição */}
-      <Modal open={editModalOpen} onClose={() => { setEditModalOpen(false); setEditingBoleto(null); }} title="Editar Boleto" size="md">
-        <div className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1.5">Unidade</label>
-            <div className="grid grid-cols-2 gap-3">
-              {unidades.map(u => (
-                <button key={u.id} onClick={() => setFormUnidade(u.id)}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-lg border-2 text-sm font-medium transition-colors ${formUnidade === u.id ? 'border-amber-500 bg-amber-50 text-amber-800' : 'border-gray-200 text-gray-700 hover:border-amber-300'}`}>
-                  <Building2 size={14} /> {u.nome}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1.5">Fornecedor</label>
-            <FornecedorAutocomplete key={editModalOpen ? `edit-${editingBoleto?.id}` : 'edit-closed'}
-              value={formForn} onChange={setFormForn}
-              fornecedoresDB={fornecedoresDB} fornExtras={fornExtras}
-              onAddFornecedor={handleAddFornecedorDB}
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1.5">Subcategoria</label>
-            <select value={formSubCat} onChange={e => handleSubCat(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white">
-              <option value="">Selecione a subcategoria…</option>
-              {categoriasBoletoDyn.map(cat => (
-                <optgroup key={cat.nome} label={cat.nome}>
-                  {cat.subs.map(sub => <option key={sub} value={sub}>{sub}</option>)}
-                </optgroup>
-              ))}
-            </select>
-          </div>
-
-          {formCat && (
-            <div className="flex items-center gap-2 bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
-              <span className="text-xs text-blue-600">Categoria principal:</span>
-              <span className="text-xs font-bold text-blue-800">{formCat}</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1.5">Valor (R$)</label>
-              <input type="number" placeholder="0,00" min={0} step="0.01" value={formValor}
-                onChange={e => setFormValor(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1.5">Vencimento</label>
-              <input type="date" value={formVenc} onChange={e => setFormVenc(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500" />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1.5">Status</label>
-            <select value={formStatus} onChange={e => setFormStatus(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white">
-              <option value="pendente">Pendente</option>
-              <option value="pago">Pago</option>
-              <option value="vencido">Vencido</option>
-            </select>
-          </div>
-
-          {formStatus === 'pago' && (
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1.5">Valor pago (R$)</label>
-              <input type="number" placeholder={formValor || '0,00'} min={0} step="0.01" value={formValorPago}
-                onChange={e => setFormValorPago(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500" />
-              {formValorPago && formValor && (() => {
-                const juros = parseFloat(formValorPago) - parseFloat(formValor);
-                if (Math.abs(juros) < 0.01) return null;
-                return (
-                  <p className={`text-xs mt-1 font-medium ${juros > 0 ? 'text-red-600' : 'text-green-600'}`}>
-                    {juros > 0 ? `Juros/Multa: +${formatCurrency(juros)}` : `Desconto: ${formatCurrency(juros)}`}
-                  </p>
-                );
-              })()}
-            </div>
-          )}
-
-          <div className="flex items-center gap-2">
-            <input type="checkbox" id="vinculado-edit" className="w-4 h-4 accent-amber-600"
-              checked={formVinculado} onChange={e => setFormVinculado(e.target.checked)} />
-            <label htmlFor="vinculado-edit" className="text-xs text-gray-700 flex items-center gap-1">
-              <Link2 size={12} className="text-purple-600" />
-              Vincular a uma compra de insumo
-            </label>
-          </div>
-
-          {erroEdit && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{erroEdit}</p>}
-
-          <div className="flex justify-end gap-3 pt-2">
-            <button onClick={() => { setEditModalOpen(false); setEditingBoleto(null); }} className="px-4 py-2 text-sm text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50">Cancelar</button>
-            <button onClick={handleSalvarEdicao} disabled={salvandoEdit}
-              className="px-5 py-2 text-sm font-medium text-white rounded-lg disabled:opacity-60" style={{ backgroundColor: '#D97706' }}>
-              {salvandoEdit ? 'Salvando…' : 'Salvar Alterações'}
-            </button>
-          </div>
+      {/* Barra de pagamento em lote */}
+      {selecao && (
+        <div className="border-t border-gray-200 bg-white p-3 flex flex-wrap gap-2 flex-shrink-0">
+          <button onClick={() => setSelecao(new Set(selecionados.length === abertosNaLista.length ? [] : abertosNaLista.map(b => b.id)))}
+            className="min-h-12 px-4 text-sm font-semibold text-gray-700 border border-gray-300 rounded-xl">
+            {selecionados.length === abertosNaLista.length ? 'Desmarcar todos' : 'Marcar todos'}
+          </button>
+          <button onClick={() => setJanela({ tipo: 'pagar', boletos: selecionados })} disabled={selecionados.length === 0}
+            className="flex-1 min-h-12 px-4 text-sm font-semibold text-white bg-green-600 rounded-xl disabled:opacity-50">
+            {selecionados.length === 0 ? 'Toque nos boletos já pagos'
+              : `Marcar ${selecionados.length} como pago${selecionados.length > 1 ? 's' : ''} (${formatCurrency(somar(selecionados))})`}
+          </button>
         </div>
-      </Modal>
+      )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Novo Boleto" size="md">
-        <div className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1.5">Unidade</label>
-            <div className="grid grid-cols-2 gap-3">
-              {unidades.map(u => (
-                <button key={u.id} onClick={() => setFormUnidade(u.id)}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-lg border-2 text-sm font-medium transition-colors ${formUnidade === u.id ? 'border-amber-500 bg-amber-50 text-amber-800' : 'border-gray-200 text-gray-700 hover:border-amber-300'}`}>
-                  <Building2 size={14} /> {u.nome}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1.5">Fornecedor</label>
-            <FornecedorAutocomplete key={modalOpen ? 'open' : 'closed'}
-              value={formForn} onChange={setFormForn}
-              fornecedoresDB={fornecedoresDB} fornExtras={fornExtras}
-              onAddFornecedor={handleAddFornecedorDB}
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1.5">Subcategoria</label>
-            <select value={formSubCat} onChange={e => handleSubCat(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white">
-              <option value="">Selecione a subcategoria…</option>
-              {categoriasBoletoDyn.map(cat => (
-                <optgroup key={cat.nome} label={cat.nome}>
-                  {cat.subs.map(sub => <option key={sub} value={sub}>{sub}</option>)}
-                </optgroup>
-              ))}
-            </select>
-          </div>
-
-          {formCat && (
-            <div className="flex items-center gap-2 bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
-              <span className="text-xs text-blue-600">Categoria principal:</span>
-              <span className="text-xs font-bold text-blue-800">{formCat}</span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1.5">Valor (R$)</label>
-              <input type="number" placeholder="0,00" min={0} step="0.01" value={formValor}
-                onChange={e => setFormValor(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1.5">Vencimento</label>
-              <input type="date" value={formVenc} onChange={e => setFormVenc(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500" />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1.5">Status</label>
-            <select value={formStatus} onChange={e => setFormStatus(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white">
-              <option value="pendente">Pendente</option>
-              <option value="pago">Pago</option>
-              <option value="vencido">Vencido</option>
-            </select>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <input type="checkbox" id="vinculado" className="w-4 h-4 accent-amber-600"
-              checked={formVinculado} onChange={e => setFormVinculado(e.target.checked)} />
-            <label htmlFor="vinculado" className="text-xs text-gray-700 flex items-center gap-1">
-              <Link2 size={12} className="text-purple-600" />
-              Vincular a uma compra de insumo (não duplica na DRE)
-            </label>
-          </div>
-
-          {erro && <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{erro}</p>}
-
-          <div className="flex justify-end gap-3 pt-2">
-            <button onClick={() => setModalOpen(false)} className="px-4 py-2 text-sm text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50">Cancelar</button>
-            <button onClick={handleSalvar} disabled={salvando}
-              className="px-5 py-2 text-sm font-medium text-white rounded-lg disabled:opacity-60" style={{ backgroundColor: '#D97706' }}>
-              {salvando ? 'Salvando…' : 'Salvar Boleto'}
-            </button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Modal de confirmação de pagamento */}
-      <Modal open={pagandoBoleto !== null} onClose={() => { setPagandoBoleto(null); setFormValorPago(''); }} title="Registrar Pagamento" size="sm">
-        {pagandoBoleto && (
-          <div className="space-y-4">
-            <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-1">
-              <p className="text-xs text-gray-500">Boleto</p>
-              <p className="text-sm font-semibold text-gray-900">{pagandoBoleto.fornecedor}</p>
-              {pagandoBoleto.sub_categoria && <p className="text-xs text-gray-400">{pagandoBoleto.sub_categoria}</p>}
-              <p className="text-sm text-gray-700 mt-1">Valor original: <strong>{formatCurrency(Number(pagandoBoleto.valor))}</strong></p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1.5">Valor efetivamente pago (R$)</label>
-              <input
-                autoFocus
-                type="number"
-                min={0}
-                step="0.01"
-                value={formValorPago}
-                onChange={e => setFormValorPago(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 tabular-nums"
-              />
-              <p className="text-xs text-gray-400 mt-1">Se igual ao valor original, deixe como está.</p>
-            </div>
-
-            {formValorPago && (() => {
-              const juros = parseFloat(formValorPago) - Number(pagandoBoleto.valor);
-              if (Math.abs(juros) < 0.01) return null;
-              return (
-                <div className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium ${juros > 0 ? 'bg-red-50 border border-red-200 text-red-700' : 'bg-green-50 border border-green-200 text-green-700'}`}>
-                  {juros > 0
-                    ? `Juros/Multa: +${formatCurrency(juros)}`
-                    : `Desconto obtido: ${formatCurrency(juros)}`}
-                </div>
-              );
-            })()}
-
-            <div className="flex justify-end gap-3 pt-1">
-              <button onClick={() => { setPagandoBoleto(null); setFormValorPago(''); }} className="px-4 py-2 text-sm text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50">Cancelar</button>
-              <button onClick={handleConfirmarPagamento} disabled={salvandoPagamento || !formValorPago}
-                className="px-5 py-2 text-sm font-medium text-white rounded-lg disabled:opacity-60 bg-green-600 hover:bg-green-700 transition-colors">
-                {salvandoPagamento ? 'Salvando…' : 'Confirmar Pagamento'}
-              </button>
-            </div>
-          </div>
+      {/* Ficha do boleto */}
+      <Modal open={aberto !== null && janela === null} onClose={fecharDetalhe} title="Boleto" size="lg">
+        {aberto && (
+          <DetalheBoleto key={aberto.id} boleto={aberto} parcelas={parcelas} unidade={nomeUnidade(aberto.unidade_id)} hoje={hoje}
+            podeLancarFoto={podeLancarFoto}
+            onPagar={() => setJanela({ tipo: 'pagar', boletos: [aberto] })}
+            onEditar={() => setJanela({ tipo: 'editar', boleto: aberto })}
+            onExcluir={() => { setErroExcluir(''); setJanela({ tipo: 'excluir', boleto: aberto }); }}
+            onAbrir={abrir} />
         )}
       </Modal>
 
-      {/* Modal exportar boletos */}
-      <Modal open={expOpen} onClose={() => setExpOpen(false)} title="Exportar Boletos (.xlsx)" size="sm">
+      <Modal open={janela?.tipo === 'novo' || janela?.tipo === 'editar'} onClose={() => setJanela(null)} title={janela?.tipo === 'editar' ? 'Editar boleto' : 'Novo boleto'}>
+        {(janela?.tipo === 'novo' || janela?.tipo === 'editar') && (
+          <FormBoleto
+            boleto={janela.tipo === 'editar' ? janela.boleto : null}
+            unidadePadrao={filtroUnidade !== 'todas' ? filtroUnidade : unidades[0]?.id ?? ''}
+            unidades={unidadeRestrita ? unidades.filter(u => u.id === unidadeRestrita) : unidades}
+            categorias={categoriasDB.length ? categoriasDB : CATEGORIAS_BOLETO_FALLBACK}
+            fornecedoresDB={fornecedoresDB} fornExtras={fornExtras} onAddFornecedor={adicionarFornecedor}
+            onSalvo={depoisDeSalvar} onCancelar={() => setJanela(null)} />
+        )}
+      </Modal>
+
+      <Modal open={janela?.tipo === 'pagar'} onClose={() => setJanela(null)} title="Registrar pagamento">
+        {janela?.tipo === 'pagar' && <FormPagamento boletos={janela.boletos} onPago={depoisDeSalvar} onCancelar={() => setJanela(null)} />}
+      </Modal>
+
+      <Modal open={janela?.tipo === 'aviso'} onClose={() => setJanela(null)} title="Avisar no WhatsApp">
+        {janela?.tipo === 'aviso' && (
+          <AvisoWhatsApp textoInicial={textoAviso(daUnidade, hoje, filtroUnidade === 'todas' && new Set(boletos.filter(b => b.status !== 'pago').map(b => b.unidade_id)).size > 1 ? nomeUnidade : undefined)} />
+        )}
+      </Modal>
+
+      <Modal open={janela?.tipo === 'exportar'} onClose={() => setJanela(null)} title="Baixar planilha" size="sm">
         <div className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-gray-700 mb-1.5">Unidade</label>
-            <select value={expUnit} onChange={e => setExpUnit(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 bg-white">
+            <label htmlFor="exp-unidade" className="block text-sm font-medium text-gray-700 mb-1.5">Unidade</label>
+            <select id="exp-unidade" value={expUnit} onChange={e => setExpUnit(e.target.value)} disabled={!!unidadeRestrita}
+              className="w-full min-h-11 px-3 py-2 text-base sm:text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
               <option value="todas">Todas as unidades</option>
               {unidades.map(u => <option key={u.id} value={u.id}>{u.nome}</option>)}
             </select>
           </div>
-          <p className="text-xs text-gray-400">Período: {periodoLabel} · Respeita os filtros de data.</p>
-          <div className="flex justify-end gap-3 pt-1">
-            <button onClick={() => setExpOpen(false)} className="px-4 py-2 text-sm text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50">Cancelar</button>
-            <button onClick={handleExportBoletos}
-              className="flex items-center gap-2 px-5 py-2 text-sm font-medium text-white rounded-lg" style={{ backgroundColor: '#D97706' }}>
-              <Download size={14} /> Baixar
-            </button>
-          </div>
+          <p className="text-sm text-gray-600">Vencimentos de {periodoLabel}. Para mudar, use o calendário no alto da tela.</p>
+          <button onClick={exportar} className="w-full min-h-12 flex items-center justify-center gap-2 text-sm font-semibold text-white rounded-xl" style={{ backgroundColor: '#D97706' }}>
+            <Download size={16} /> Baixar
+          </button>
         </div>
       </Modal>
 
-      {/* Modal de confirmação de exclusão */}
-      <Modal open={confirmDelete !== null} onClose={() => setConfirmDelete(null)} title="Excluir Boleto" size="sm">
-        {confirmDelete && (
+      <Modal open={janela?.tipo === 'excluir'} onClose={() => setJanela(null)} title="Excluir boleto" size="sm">
+        {janela?.tipo === 'excluir' && (
           <div className="space-y-4">
-            <div className="flex items-start gap-3 p-3 bg-red-50 border border-red-200 rounded-lg">
-              <AlertTriangle size={18} className="text-red-600 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="text-sm font-semibold text-red-800">Atenção — esta ação não pode ser desfeita</p>
-                <p className="text-xs text-red-600 mt-0.5">O boleto será removido permanentemente do sistema.</p>
-              </div>
+            <div className="flex items-start gap-3 p-3 bg-red-50 border border-red-200 rounded-xl">
+              <AlertTriangle size={20} className="text-red-600 flex-shrink-0 mt-0.5" />
+              <p className="text-sm font-semibold text-red-800">O boleto será apagado para sempre. Não dá para desfazer.</p>
             </div>
-            <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-1 text-sm">
-              <p className="font-semibold text-gray-900">{confirmDelete.fornecedor}</p>
-              {confirmDelete.sub_categoria && <p className="text-xs text-gray-500">{confirmDelete.sub_categoria}</p>}
-              <div className="flex items-center gap-4 mt-1 text-xs text-gray-500">
-                <span>Vencimento: <strong className="text-gray-700">{formatDate(confirmDelete.vencimento)}</strong></span>
-                <span>Valor: <strong className="text-gray-700">{formatCurrency(Number(confirmDelete.valor))}</strong></span>
-              </div>
+            <div>
+              <p className="text-base font-bold text-gray-900 break-words">{janela.boleto.fornecedor}</p>
+              <p className="text-sm text-gray-600">
+                {formatCurrency(Number(janela.boleto.valor))}{janela.boleto.vencimento && ` · vencimento ${formatDate(janela.boleto.vencimento)}`}
+              </p>
             </div>
-            <div className="flex justify-end gap-3 pt-1">
-              <button onClick={() => setConfirmDelete(null)}
-                className="px-4 py-2 text-sm text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50">
-                Cancelar
-              </button>
-              <button onClick={handleExcluir} disabled={excluindo}
-                className="flex items-center gap-2 px-5 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg disabled:opacity-60 transition-colors">
-                <Trash2 size={14} /> {excluindo ? 'Excluindo…' : 'Excluir Boleto'}
+            {erroExcluir && <p role="alert" className="text-sm text-red-600">{erroExcluir}</p>}
+            <div className="flex gap-3">
+              <button onClick={() => setJanela(null)} className="flex-1 min-h-12 text-sm font-medium text-gray-700 border border-gray-300 rounded-xl">Cancelar</button>
+              <button onClick={() => excluir(janela.boleto)} disabled={excluindo}
+                className="flex-1 min-h-12 flex items-center justify-center gap-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-xl disabled:opacity-60">
+                <Trash2 size={16} /> {excluindo ? 'Excluindo…' : 'Excluir'}
               </button>
             </div>
           </div>

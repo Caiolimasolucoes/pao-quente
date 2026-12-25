@@ -820,11 +820,11 @@ function CartaoFoto({ foto, onTipo, onRemover, onAbrir, onTentar }: {
           <BotaoTipo pequeno ativo={foto.tipo === 'entrada'} tipo="entrada" onClick={() => !ocupada && onTipo('entrada')} />
           <BotaoTipo pequeno ativo={foto.tipo === 'despesa'} tipo="despesa" onClick={() => !ocupada && onTipo('despesa')} />
         </div>
-        {foto.status === 'pendente' && <p className="text-[11px] text-gray-400">Na fila para leitura</p>}
-        {foto.status === 'processando' && <p className="text-[11px] text-amber-700 flex items-center gap-1"><Loader2 size={11} className="animate-spin" /> Lendo…</p>}
-        {foto.status === 'lida' && <p className="text-[11px] text-green-700 truncate">✓ {resumoLeitura(foto.resultado, foto.tipo)}</p>}
+        {foto.status === 'pendente' && <p className="text-[0.6875rem] text-gray-400">Na fila para leitura</p>}
+        {foto.status === 'processando' && <p className="text-[0.6875rem] text-amber-700 flex items-center gap-1"><Loader2 size={11} className="animate-spin" /> Lendo…</p>}
+        {foto.status === 'lida' && <p className="text-[0.6875rem] text-green-700 truncate">✓ {resumoLeitura(foto.resultado, foto.tipo)}</p>}
         {foto.status === 'erro' && (
-          <div className="text-[11px] text-red-600 space-y-1">
+          <div className="text-[0.6875rem] text-red-600 space-y-1">
             <p className="line-clamp-2">{foto.erro}</p>
             <button onClick={onTentar} className="font-semibold underline">Tentar de novo</button>
           </div>
@@ -884,7 +884,7 @@ function CampoNumero({ valor, onSalvar, className, prefixo }: {
 }
 
 const campoClasse = 'w-full mt-1 border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white';
-const rotuloClasse = 'text-[11px] font-medium text-gray-500 uppercase';
+const rotuloClasse = 'text-[0.6875rem] font-medium text-gray-500 uppercase';
 
 function Alerta({ texto, forte }: { texto: string; forte?: boolean }) {
   return (
@@ -920,7 +920,7 @@ function CartaoLancamento({
   let selo: React.ReactNode;
   let titulo = '';
   if (l.tipo === 'faturamento') {
-    selo = <span className="text-[11px] font-semibold text-green-700 bg-green-100 px-2 py-0.5 rounded">ENTRADA</span>;
+    selo = <span className="text-[0.6875rem] font-semibold text-green-700 bg-green-100 px-2 py-0.5 rounded">ENTRADA</span>;
     titulo = `Faturamento ${fmtData(l.data)} · ${formatCurrency(l.valor)}`;
   } else if (l.tipo === 'compra') {
     const nFoto = l.boletos.filter(b => b.origem === 'foto').length;
@@ -931,14 +931,14 @@ function CartaoLancamento({
       : l.boletos.some(b => b.existente && !b.ignorarExistente) ? 'NOTA + BOLETO JÁ LANÇADO'
       : l.boletos[0]?.origem === 'duplicata' ? `NOTA · ${l.boletos.length} PARCELA${l.boletos.length > 1 ? 'S' : ''} (SEM FOTO DO BOLETO)`
       : 'NOTA · PAGA À VISTA';
-    selo = <span className="text-[11px] font-semibold text-red-700 bg-red-100 px-2 py-0.5 rounded">{rotulo}</span>;
+    selo = <span className="text-[0.6875rem] font-semibold text-red-700 bg-red-100 px-2 py-0.5 rounded">{rotulo}</span>;
     const nfs = [l.numero_nota, ...(l.notas_extras ?? [])].filter(Boolean).join(' + ');
     titulo = l.complementoDe
       ? `${l.fornecedor || 'Sem fornecedor'}${nfs ? ` · NF ${nfs}` : ''} · +${l.itens.length} produto${l.itens.length > 1 ? 's' : ''} (${formatCurrency(somaItens(l.itens))})`
       : `${l.fornecedor || 'Sem fornecedor'}${nfs ? ` · NF ${nfs}` : ''} · ${formatCurrency(l.valor_total)}`;
   } else {
     const completa = l.boleto.existente && !l.boleto.ignorarExistente;
-    selo = <span className="text-[11px] font-semibold text-purple-700 bg-purple-100 px-2 py-0.5 rounded">{completa ? 'BOLETO → COMPLETA NOTA JÁ LANÇADA' : 'BOLETO (SEM NOTA)'}</span>;
+    selo = <span className="text-[0.6875rem] font-semibold text-purple-700 bg-purple-100 px-2 py-0.5 rounded">{completa ? 'BOLETO → COMPLETA NOTA JÁ LANÇADA' : 'BOLETO (SEM NOTA)'}</span>;
     titulo = `${l.fornecedor || 'Sem fornecedor'} · venc. ${fmtData(l.boleto.vencimento)} · ${formatCurrency(l.boleto.valor)}`;
   }
 
@@ -956,7 +956,7 @@ function CartaoLancamento({
         <div className="flex-1 min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">{selo}</div>
           <p className="text-sm font-semibold text-gray-800 truncate">{titulo}</p>
-          {verConsumoIA && custo > 0 && <p className="text-[10px] text-gray-400">Leitura IA: {formatUsd(custo)}</p>}
+          {verConsumoIA && custo > 0 && <p className="text-[0.625rem] text-gray-400">Leitura IA: {formatUsd(custo)}</p>}
         </div>
         {l.salvo ? (
           <span className="flex items-center gap-1 text-xs font-semibold text-green-700"><CheckCircle2 size={14} /> Salvo</span>
@@ -991,7 +991,7 @@ function CartaoLancamento({
           {l.observacoes && <p className="text-xs text-gray-500 bg-gray-50 rounded-lg px-3 py-2">{l.observacoes}</p>}
 
           <div className="flex items-center justify-end gap-2 pt-1">
-            {travas.length > 0 && <span className="text-[11px] text-red-600 flex-1">Falta corrigir: {travas.join(', ')}</span>}
+            {travas.length > 0 && <span className="text-[0.6875rem] text-red-600 flex-1">Falta corrigir: {travas.join(', ')}</span>}
             <button
               onClick={onSalvar}
               disabled={bloqueado || travas.length > 0}
@@ -1029,7 +1029,7 @@ function EdicaoFaturamento({ l, onMudar }: { l: LancFaturamento; onMudar: (m: (l
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-1">
           {Object.entries(l.meios).map(([k, v]) => (
             <div key={k}>
-              <span className="text-[10px] text-gray-500 block">{NOMES_MEIOS[k] ?? k}</span>
+              <span className="text-[0.625rem] text-gray-500 block">{NOMES_MEIOS[k] ?? k}</span>
               <CampoNumero
                 key={`${k}-${v}`}
                 valor={v}
@@ -1084,7 +1084,7 @@ function LinhaItem({ item, onMudar }: { item: ItemNota; onMudar: (patch: Partial
         <p className="text-sm font-medium text-gray-800 truncate">{item.produto}</p>
         <span className={`text-sm font-semibold flex-shrink-0 ${item.ajusteCampo === 'valor_total' ? 'text-red-700' : 'text-gray-800'}`}>{formatCurrency(item.valor_total)}</span>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-500">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.6875rem] text-gray-500">
         <label className="flex items-center gap-1">
           Qtd
           <span className="w-16">
@@ -1111,7 +1111,7 @@ function LinhaItem({ item, onMudar }: { item: ItemNota; onMudar: (patch: Partial
         <span>· {item.categoria}</span>
       </div>
       {item.ajuste && (
-        <p className="text-[11px] font-semibold text-red-600">{item.conferir ? '⚠ ' : '✎ Ajustado: '}{item.ajuste}</p>
+        <p className="text-[0.6875rem] font-semibold text-red-600">{item.conferir ? '⚠ ' : '✎ Ajustado: '}{item.ajuste}</p>
       )}
     </div>
   );
@@ -1129,15 +1129,15 @@ function LinhaBoleto({ b, podeSeparar, onMudar, onSeparar }: {
   return (
     <div className="border border-gray-200 rounded-lg p-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold text-gray-600 flex items-center gap-1"><Receipt size={12} /> {origem}</span>
+        <span className="text-[0.6875rem] font-semibold text-gray-600 flex items-center gap-1"><Receipt size={12} /> {origem}</span>
         {podeSeparar && onSeparar && (
-          <button onClick={onSeparar} className="text-[11px] text-gray-500 hover:text-red-600 flex items-center gap-1">
+          <button onClick={onSeparar} className="text-[0.6875rem] text-gray-500 hover:text-red-600 flex items-center gap-1">
             <Unlink size={11} /> Não é desta nota
           </button>
         )}
       </div>
       {completando && (
-        <div className="text-[11px] text-purple-700 bg-purple-50 rounded px-2 py-1 flex flex-wrap items-center gap-2">
+        <div className="text-[0.6875rem] text-purple-700 bg-purple-50 rounded px-2 py-1 flex flex-wrap items-center gap-2">
           <span className="flex-1">Já lançado no sistema: {b.existente!.descricao}</span>
           <button onClick={() => onMudar({ ignorarExistente: true })} className="underline">Lançar como boleto novo</button>
         </div>
@@ -1177,14 +1177,14 @@ function LinhaBoleto({ b, podeSeparar, onMudar, onSeparar }: {
             className={`${campoClasse} font-mono text-xs`}
           />
           {info && (
-            <p className={`text-[11px] mt-1 ${info.valido ? 'text-green-700' : 'text-red-600'}`}>
+            <p className={`text-[0.6875rem] mt-1 ${info.valido ? 'text-green-700' : 'text-red-600'}`}>
               {info.valido ? '✓ Código confere' : '✗ Código não confere — algum dígito foi lido errado, compare com a foto'}
               {info.valido && <span className="text-gray-500"> · {formatarCodigo(info.digitos)}</span>}
             </p>
           )}
         </div>
       )}
-      {b.ajuste && <p className="text-[11px] font-semibold text-red-600">✎ {b.ajuste}</p>}
+      {b.ajuste && <p className="text-[0.6875rem] font-semibold text-red-600">✎ {b.ajuste}</p>}
     </div>
   );
 }
@@ -1234,13 +1234,13 @@ function EdicaoCompra({ l, categorias, onMudar, onSeparar }: {
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className={rotuloClasse}><FileText size={11} className="inline -mt-0.5" /> Produtos ({l.itens.length})</label>
-            <span className="text-[11px] font-semibold text-red-600">
+            <span className="text-[0.6875rem] font-semibold text-red-600">
               {nAjustes > 0 && `${nAjustes} ajustado${nAjustes > 1 ? 's' : ''} automaticamente`}
               {nAjustes > 0 && nConferir > 0 && ' · '}
               {nConferir > 0 && `${nConferir} para conferir`}
             </span>
           </div>
-          <p className="text-[11px] text-gray-400 mt-0.5">Quantidade × valor unitário foi conferido com o total de cada linha. O que foi corrigido aparece em vermelho.</p>
+          <p className="text-[0.6875rem] text-gray-400 mt-0.5">Quantidade × valor unitário foi conferido com o total de cada linha. O que foi corrigido aparece em vermelho.</p>
           <div className="mt-1.5 space-y-1.5">
             {l.itens.map((item, i) => (
               <LinhaItem
@@ -1380,7 +1380,7 @@ function PainelConsumo({ consumo, indisponivel, cotacao, onCotacao, naFila }: {
     <div className="bg-white rounded-xl border border-gray-200 px-4 py-3 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-gray-900">Consumo de IA — {mes}</h3>
-        <span className="text-[11px] text-gray-400">Claude Sonnet 4.6</span>
+        <span className="text-[0.6875rem] text-gray-400">Claude Sonnet 4.6</span>
       </div>
       {indisponivel ? (
         <p className="text-xs text-gray-500">Registro de consumo ainda não ativado. Rode o arquivo <code>supabase/patch_uso_ia.sql</code> no SQL Editor do Supabase.</p>
@@ -1395,17 +1395,17 @@ function PainelConsumo({ consumo, indisponivel, cotacao, onCotacao, naFila }: {
         </>
       )}
       <div className="border-t border-gray-100 pt-2 space-y-1">
-        <p className="text-[11px] font-semibold text-gray-500">Estimativa</p>
+        <p className="text-[0.6875rem] font-semibold text-gray-500">Estimativa</p>
         {naFila > 0 && linha(`Fotos na fila (${naFila})`, `≈ ${usdBrl(naFila * custoPorFoto)}`)}
         {linha('100 fotos', `≈ ${usdBrl(100 * custoPorFoto)}`)}
-        <p className="text-[10px] text-gray-400">
+        <p className="text-[0.625rem] text-gray-400">
           {consumo && consumo.fotos.n >= 5
             ? 'Pela média real das leituras deste mês.'
             : 'Valor de referência; passa a usar a média real depois de 5 leituras no mês.'}
           {' '}Notas com muitos itens custam mais que boletos.
         </p>
       </div>
-      <label className="flex items-center justify-end gap-2 text-[11px] text-gray-400">
+      <label className="flex items-center justify-end gap-2 text-[0.6875rem] text-gray-400">
         Cotação do dólar (R$)
         <input
           type="number"

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import Header from '@/components/layout/Header';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, hojeISO } from '@/lib/utils';
 import { Lock, TrendingUp, Building2, CreditCard, CheckCircle2, AlertCircle, Pencil, Download } from 'lucide-react';
 import Modal from '@/components/ui/Modal';
 import { useUnit } from '@/contexts/UnitContext';
@@ -89,7 +89,7 @@ export default function FaturamentoPage() {
   const [expOpen, setExpOpen]                 = useState(false);
   const [expUnit, setExpUnit]                 = useState('todas');
 
-  const hoje = new Date().toISOString().split('T')[0];
+  const hoje = hojeISO();
 
   useEffect(() => { if (!dataLancamento) setDataLancamento(hoje); }, [hoje]);
   useEffect(() => { if (unidadeRestrita) setUnidadeLancamento(unidadeRestrita); }, [unidadeRestrita]);
@@ -356,14 +356,14 @@ export default function FaturamentoPage() {
                   <div key={u.id} className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: u.cor }} />
-                      <span className="text-[11px] text-gray-500 font-medium">{u.nome}</span>
+                      <span className="text-[0.6875rem] text-gray-500 font-medium">{u.nome}</span>
                     </div>
                     <span className="text-sm font-bold text-gray-900 tabular-nums">{formatCurrency(u.media)}</span>
                   </div>
                 ))}
                 <div className="pt-1 border-t border-gray-100 flex items-center justify-between">
-                  <span className="text-[11px] text-gray-400">por dia c/ movimento</span>
-                  <span className="text-[11px] text-gray-400">{mediaPorUnidade.map(u => `${u.diasCount}d`).join(' / ')}</span>
+                  <span className="text-[0.6875rem] text-gray-400">por dia c/ movimento</span>
+                  <span className="text-[0.6875rem] text-gray-400">{mediaPorUnidade.map(u => `${u.diasCount}d`).join(' / ')}</span>
                 </div>
               </div>
             ) : (
@@ -376,7 +376,7 @@ export default function FaturamentoPage() {
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex gap-1 bg-gray-100 p-1 rounded-xl">
+          <div className="flex flex-wrap gap-1 bg-gray-100 p-1 rounded-xl">
             {([
               { key: 'lancamento', label: 'Lançamento do Dia' },
               { key: 'historico',  label: 'Histórico' },

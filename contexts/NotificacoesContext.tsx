@@ -2,11 +2,14 @@
 
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { textoPrazo, DIAS_SEMANA } from '@/lib/boletos';
+import { hojeISO, somarDias } from '@/lib/utils';
 
 export type TipoNotificacao = 'vencido' | 'a_vencer';
 
 export interface Notificacao {
   id: string;
+  boleto_id: string;
   tipo: TipoNotificacao;
   titulo: string;
   descricao: string;
@@ -32,22 +35,13 @@ const NotificacoesContext = createContext<NotificacoesContextValue>({
   recarregar: async () => {},
 });
 
-const DIAS_ANTECEDENCIA = 7;
-
-function addDias(dateStr: string, dias: number): string {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(y, m - 1, d);
-  dt.setDate(dt.getDate() + dias);
-  return dt.toISOString().split('T')[0];
-}
-
 export function NotificacoesProvider({ children }: { children: React.ReactNode }) {
   const [notificacoes, setNotificacoes] = useState<Notificacao[]>([]);
 
   const recarregar = useCallback(async () => {
     const supabase = createClient();
-    const hoje = new Date().toISOString().split('T')[0];
-    const limite = addDias(hoje, DIAS_ANTECEDENCIA);
+    const hoje = hojeISO();
+    const limite = somarDias(hoje, DIAS_SEMANA);
 
     const [{ data: boletos }, { data: unidades }] = await Promise.all([
       supabase
@@ -65,26 +59,15 @@ export function NotificacoesProvider({ children }: { children: React.ReactNode }
     for (const u of unidades || []) unidMap[u.id] = u.nome;
 
     const novas: Notificacao[] = (boletos || []).map((b) => {
-      const vencido = b.vencimento < hoje || b.status === 'vencido';
+      const vencido = b.vencimento < hoje;
       const tipo: TipoNotificacao = vencido ? 'vencido' : 'a_vencer';
       const unidNome = unidMap[b.unidade_id] || `Unidade ${b.unidade_id}`;
 
-      const diasDiff = Math.round(
-        (new Date(b.vencimento).getTime() - new Date(hoje).getTime()) / 86400000
-      );
-
-      let descricao = '';
-      if (vencido) {
-        const atraso = Math.abs(diasDiff);
-        descricao = `Venceu há ${atraso} dia${atraso !== 1 ? 's' : ''} — ${unidNome}`;
-      } else {
-        descricao = diasDiff === 0
-          ? `Vence hoje — ${unidNome}`
-          : `Vence em ${diasDiff} dia${diasDiff !== 1 ? 's' : ''} — ${unidNome}`;
-      }
+      const descricao = `${textoPrazo(b.vencimento, hoje)} — ${unidNome}`;
 
       return {
         id: `notif-boleto-${b.id}`,
+        boleto_id: b.id,
         tipo,
         titulo: b.fornecedor || 'Boleto',
         descricao,

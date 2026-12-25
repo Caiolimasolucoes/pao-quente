@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { createClient } from '@/lib/supabase/server';
 import { registrarUsoIA } from '@/lib/uso-ia';
 import { CATEGORIAS_BOLETO_FALLBACK, montarPrompt } from '@/lib/lancamento-foto/prompt';
+import { hojeISO } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
 
   const { data: catBoleto } = await supabase.from('categorias_boleto').select('nome, subcategorias').order('nome');
   const categoriasBoleto = (catBoleto ?? []).filter(c => c.nome !== 'Teste Boleto');
-  const hoje = new Date().toISOString().slice(0, 10);
+  const hoje = hojeISO();
 
   try {
     const client = new Anthropic({ apiKey });

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Geist, Instrument_Serif } from 'next/font/google';
+import { SCRIPT_LETRA } from '@/lib/tamanho-letra';
 import './globals.css';
 
 const geist = Geist({
@@ -21,7 +22,10 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="pt-BR" className={`${geist.variable} ${instrumentSerif.variable} h-full`}>
+    <html lang="pt-BR" className={`${geist.variable} ${instrumentSerif.variable} h-full`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: SCRIPT_LETRA }} />
+      </head>
       <body className="h-full antialiased">{children}</body>
     </html>
   );

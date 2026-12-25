@@ -29,7 +29,7 @@ export default function Modal({ open, onClose, title, children, size = 'md' }: M
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4">
       {/* Overlay */}
       <div
         className="absolute inset-0 bg-black/40 backdrop-blur-sm"
@@ -39,22 +39,22 @@ export default function Modal({ open, onClose, title, children, size = 'md' }: M
 
       {/* Dialog */}
       <div
-        className={`relative bg-white rounded-2xl shadow-xl w-full ${sizeClass[size]} flex flex-col max-h-[90vh]`}
+        className={`relative bg-white rounded-2xl shadow-xl w-full ${sizeClass[size]} flex flex-col max-h-[94dvh] sm:max-h-[90dvh]`}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200">
           <h2 className="text-base font-semibold text-gray-900">{title}</h2>
           <button
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 transition-colors rounded-lg p-1 hover:bg-gray-100"
+            className="text-gray-400 hover:text-gray-600 transition-colors rounded-lg p-2 -mr-2 hover:bg-gray-100"
             aria-label="Fechar"
           >
-            <X size={18} />
+            <X size={22} />
           </button>
         </div>
 
         {/* Body */}
-        <div className="overflow-y-auto flex-1 px-6 py-5">{children}</div>
+        <div className="overflow-y-auto flex-1 px-4 sm:px-6 py-4 sm:py-5">{children}</div>
       </div>
     </div>
   );

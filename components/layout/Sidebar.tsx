@@ -11,6 +11,7 @@ import {
 import { usePermissoes } from '@/contexts/PermissoesContext';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { createClient } from '@/lib/supabase/client';
+import TamanhoLetra from '@/components/layout/TamanhoLetra';
 import { abaDoCaminho, paginaInicial } from '@/lib/permissoes';
 
 export const navItems = [
@@ -60,7 +61,7 @@ export default function Sidebar() {
 
   const sidebarContent = (
     <aside
-      className="w-64 h-full flex flex-col flex-shrink-0"
+      className="w-64 max-w-[88vw] h-full flex flex-col flex-shrink-0"
       style={{ backgroundColor: '#2D1200' }}
     >
       {/* Logo + close button (mobile) */}
@@ -122,7 +123,8 @@ export default function Sidebar() {
       </nav>
 
       {/* Footer */}
-      <div className="p-4 border-t border-white/10 space-y-2 flex-shrink-0">
+      <div className="p-4 border-t border-white/10 space-y-3 flex-shrink-0">
+        <TamanhoLetra />
         {simulandoComo && (
           <button
             onClick={resetarAdmin}

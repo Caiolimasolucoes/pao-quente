@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { ChevronLeft, ChevronRight, Bell, Building2, CalendarDays, X, Menu, AlertTriangle, Clock } from 'lucide-react';
 import { useUnit } from '@/contexts/UnitContext';
 import { useDateRange } from '@/contexts/DateRangeContext';
@@ -23,7 +24,8 @@ export default function Header({ title }: HeaderProps) {
   const { mesInicio, mesFim, ano, setRange } = useDateRange();
   const { toggle } = useSidebar();
   const { notificacoes, totalNaoLidas, marcarLida, marcarTodasLidas } = useNotificacoes();
-  const { unidadeRestrita } = usePermissoes();
+  const { unidadeRestrita, abasVisiveis } = usePermissoes();
+  const router = useRouter();
 
   // Quando há restrição de unidade, forçar o filtro globalmente
   useEffect(() => {
@@ -130,11 +132,11 @@ export default function Header({ title }: HeaderProps) {
         <Menu size={20} />
       </button>
 
-      <h1 className="text-base sm:text-lg font-semibold text-gray-900 flex-1 truncate">{title}</h1>
+      <h1 className="text-base sm:text-lg font-semibold text-gray-900 flex-1 min-w-0 truncate">{title}</h1>
 
-      <div className="flex items-center gap-1.5 sm:gap-3 ml-auto">
+      <div className="flex items-center gap-1.5 sm:gap-3 ml-auto min-w-0">
         {/* Seletor de unidade */}
-        <div className="flex items-center gap-1.5 bg-gray-100 rounded-lg px-2 sm:px-3 py-1.5">
+        <div className="flex items-center gap-1.5 min-w-0 bg-gray-100 rounded-lg px-2 sm:px-3 py-1.5">
           <Building2 size={14} className="text-gray-500 flex-shrink-0" />
           {unidadeRestrita ? (
             <span className="text-xs sm:text-sm font-medium text-gray-700">
@@ -144,7 +146,7 @@ export default function Header({ title }: HeaderProps) {
             <select
               value={filtroUnidade}
               onChange={(e) => setFiltroUnidade(e.target.value)}
-              className="text-xs sm:text-sm font-medium text-gray-700 bg-transparent border-none outline-none cursor-pointer"
+              className="text-xs sm:text-sm font-medium text-gray-700 bg-transparent min-w-0 w-full max-w-[28vw] sm:max-w-none border-none outline-none cursor-pointer"
             >
               <option value="todas">Todas as unidades</option>
               {unidades.map((u) => (
@@ -155,7 +157,7 @@ export default function Header({ title }: HeaderProps) {
         </div>
 
         {/* Date range picker */}
-        <div className="relative" ref={popRef}>
+        <div className="relative flex-shrink-0" ref={popRef}>
           <button
             onClick={handleOpen}
             className="flex items-center gap-1.5 bg-gray-100 hover:bg-gray-200 transition-colors rounded-lg px-2 sm:px-3 py-1.5"
@@ -163,14 +165,14 @@ export default function Header({ title }: HeaderProps) {
             <CalendarDays size={14} className="text-amber-600 flex-shrink-0" />
             <span className="hidden sm:inline text-sm font-medium text-gray-700 whitespace-nowrap">{label()}</span>
             {nMeses > 1 && (
-              <span className="text-[10px] bg-amber-100 text-amber-700 font-semibold px-1.5 py-0.5 rounded-full">
+              <span className="text-[0.625rem] bg-amber-100 text-amber-700 font-semibold px-1.5 py-0.5 rounded-full">
                 {nMeses}m
               </span>
             )}
           </button>
 
           {open && (
-            <div className="absolute right-0 top-full mt-2 z-50 bg-white rounded-xl shadow-xl border border-gray-200 p-4 w-72">
+            <div className="absolute right-0 top-full mt-2 z-50 bg-white rounded-xl shadow-xl border border-gray-200 p-4 w-72 max-w-[calc(100vw-1.5rem)]">
               <div className="flex items-center justify-between mb-3">
                 <button onClick={() => {
                   const novoAno = anoLocal - 1;
@@ -195,7 +197,7 @@ export default function Header({ title }: HeaderProps) {
                   <ChevronRight size={16} />
                 </button>
               </div>
-              <p className="text-[10px] text-center text-gray-400 mb-3">
+              <p className="text-[0.625rem] text-center text-gray-400 mb-3">
                 {fase === 'inicio' ? 'Clique no mês inicial' : 'Clique no mês final'}
               </p>
               <div className="grid grid-cols-4 gap-1">
@@ -233,12 +235,12 @@ export default function Header({ title }: HeaderProps) {
                   { l: anoLocal < MOCK_ANO ? 'Ano inteiro' : 'Este ano', f: () => setRange(0, anoLocal < MOCK_ANO ? 11 : MOCK_MES_MAX, anoLocal) },
                 ].map(({ l, f }) => (
                   <button key={l} onClick={() => { f(); setOpen(false); resetPicker(); }}
-                    className="text-[10px] text-amber-700 font-semibold border border-amber-200 bg-amber-50 hover:bg-amber-100 rounded-md px-2 py-1 transition-colors">
+                    className="text-[0.625rem] text-amber-700 font-semibold border border-amber-200 bg-amber-50 hover:bg-amber-100 rounded-md px-2 py-1 transition-colors">
                     {l}
                   </button>
                 ))}
                 <button onClick={() => { setOpen(false); resetPicker(); }}
-                  className="ml-auto text-[10px] text-gray-400 hover:text-gray-600 flex items-center gap-0.5">
+                  className="ml-auto text-[0.625rem] text-gray-400 hover:text-gray-600 flex items-center gap-0.5">
                   <X size={10} /> Fechar
                 </button>
               </div>
@@ -247,7 +249,7 @@ export default function Header({ title }: HeaderProps) {
         </div>
 
         {/* Notificações */}
-        <div className="relative" ref={notifRef}>
+        <div className="relative flex-shrink-0" ref={notifRef}>
           <button
             onClick={() => setNotifOpen((v) => !v)}
             className="relative text-gray-400 hover:text-gray-600 transition-colors p-1"
@@ -255,19 +257,19 @@ export default function Header({ title }: HeaderProps) {
           >
             <Bell size={18} />
             {totalNaoLidas > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-3.5 bg-red-500 rounded-full text-white text-[9px] flex items-center justify-center font-bold px-0.5">
+              <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-3.5 bg-red-500 rounded-full text-white text-[0.5625rem] flex items-center justify-center font-bold px-0.5">
                 {totalNaoLidas > 9 ? '9+' : totalNaoLidas}
               </span>
             )}
           </button>
 
           {notifOpen && (
-            <div className="absolute right-0 top-full mt-2 z-50 bg-white rounded-xl shadow-xl border border-gray-200 w-80 max-h-[420px] flex flex-col">
+            <div className="absolute right-0 top-full mt-2 z-50 bg-white rounded-xl shadow-xl border border-gray-200 w-80 max-w-[calc(100vw-1.5rem)] max-h-[70dvh] flex flex-col">
               <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
                 <span className="text-sm font-semibold text-gray-900">Notificações</span>
                 <div className="flex items-center gap-2">
                   {totalNaoLidas > 0 && (
-                    <button onClick={marcarTodasLidas} className="text-[10px] text-amber-700 font-medium hover:text-amber-900">
+                    <button onClick={marcarTodasLidas} className="text-[0.625rem] text-amber-700 font-medium hover:text-amber-900">
                       Marcar todas como lidas
                     </button>
                   )}
@@ -288,7 +290,12 @@ export default function Header({ title }: HeaderProps) {
                     {notificacoes.map((n) => (
                       <li
                         key={n.id}
-                        onClick={() => marcarLida(n.id)}
+                        onClick={() => {
+                          marcarLida(n.id);
+                          if (!abasVisiveis.includes('/dashboard/boletos')) return;
+                          setNotifOpen(false);
+                          router.push(`/dashboard/boletos?boleto=${encodeURIComponent(n.boleto_id)}`);
+                        }}
                         className={`px-4 py-3 flex items-start gap-3 cursor-pointer hover:bg-gray-50 transition-colors ${n.lida ? 'opacity-50' : ''}`}
                       >
                         <div className={`mt-0.5 flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center ${n.tipo === 'vencido' ? 'bg-red-100' : 'bg-amber-100'}`}>
@@ -302,7 +309,7 @@ export default function Header({ title }: HeaderProps) {
                             <p className="text-sm font-medium text-gray-900 truncate">{n.titulo}</p>
                           </div>
                           <p className="text-xs text-gray-500 mt-0.5">{n.descricao}</p>
-                          <p className="text-[10px] text-gray-400 mt-0.5">Venc. {formatDate(n.vencimento)}</p>
+                          <p className="text-[0.625rem] text-gray-400 mt-0.5">Venc. {formatDate(n.vencimento)}</p>
                         </div>
                       </li>
                     ))}
@@ -311,7 +318,7 @@ export default function Header({ title }: HeaderProps) {
               </div>
 
               {notificacoes.length > 0 && (
-                <div className="px-4 py-2.5 border-t border-gray-100 text-[10px] text-gray-400 text-center">
+                <div className="px-4 py-2.5 border-t border-gray-100 text-[0.625rem] text-gray-400 text-center">
                   {notificacoes.filter(n => n.tipo === 'vencido').length} vencido{notificacoes.filter(n => n.tipo === 'vencido').length !== 1 ? 's' : ''} · {notificacoes.filter(n => n.tipo === 'a_vencer').length} a vencer nos próximos 7 dias
                 </div>
               )}

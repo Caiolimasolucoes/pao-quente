@@ -41,16 +41,16 @@ function SaudeFinanceira({ analise }: { analise: AnaliseSalva }) {
         <Activity size={16} className="text-amber-600" />
         <h2 className="text-sm font-semibold text-gray-900">Saúde Financeira</h2>
       </div>
-      <p className="text-[11px] text-gray-400 mb-4">{d.periodo.rotulo} · todas as unidades</p>
+      <p className="text-[0.6875rem] text-gray-400 mb-4">{d.periodo.rotulo} · todas as unidades</p>
 
       <div className="grid grid-cols-3 gap-2 mb-5">
         {numeros.map(n => (
           <div key={n.label} className="bg-gray-50 rounded-lg p-2">
-            <p className="text-[10px] text-gray-500">{n.label}</p>
+            <p className="text-[0.625rem] text-gray-500">{n.label}</p>
             <p className={`text-xs font-bold ${n.label === 'Lucro' && n.valor < 0 ? 'text-red-600' : 'text-gray-900'}`}>
               {formatCurrency(n.valor)}
             </p>
-            {n.meta != null && <p className="text-[10px] text-gray-400">meta {formatCurrency(n.meta)}</p>}
+            {n.meta != null && <p className="text-[0.625rem] text-gray-400">meta {formatCurrency(n.meta)}</p>}
           </div>
         ))}
       </div>
@@ -96,8 +96,8 @@ function SaudeFinanceira({ analise }: { analise: AnaliseSalva }) {
 
       {d.avisos_de_dados.length > 0 && (
         <div className="mt-5 pt-3 border-t border-gray-100">
-          <p className="text-[11px] font-semibold text-gray-500 mb-1">Dados incompletos neste período</p>
-          <ul className="text-[11px] text-gray-500 list-disc pl-4 space-y-0.5">
+          <p className="text-[0.6875rem] font-semibold text-gray-500 mb-1">Dados incompletos neste período</p>
+          <ul className="text-[0.6875rem] text-gray-500 list-disc pl-4 space-y-0.5">
             {d.avisos_de_dados.map((a, i) => <li key={i}>{a}</li>)}
           </ul>
         </div>
@@ -116,7 +116,7 @@ function InsightCard({ item }: { item: Insight }) {
       <div className="flex-1 min-w-0">
         <div className="flex items-start justify-between gap-2 mb-1">
           <p className="text-sm font-semibold text-gray-900">{item.titulo}</p>
-          <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${badge}`}>
+          <span className={`text-[0.625rem] font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${badge}`}>
             {labelMap[item.tipo] ?? item.tipo}
           </span>
         </div>
@@ -213,7 +213,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
               {analise.tipo === 'mensal' ? 'Fechamento do mês' : 'Parcial do mês (1ª quinzena)'}
             </p>
             <h2 className="text-lg font-semibold text-gray-900">{analise.titulo}</h2>
-            <p className="text-[11px] text-gray-400">Gerado em {geradoEm} · próxima análise: {proximaAnalise()}</p>
+            <p className="text-[0.6875rem] text-gray-400">Gerado em {geradoEm} · próxima análise: {proximaAnalise()}</p>
           </div>
         </div>
 
@@ -242,7 +242,7 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
               <div className="flex items-center gap-2 mb-4">
                 <Sparkles size={16} className="text-amber-600" />
                 <h2 className="text-sm font-semibold text-gray-900">Análise</h2>
-                <span className="text-[10px] bg-amber-100 text-amber-700 font-semibold px-2 py-0.5 rounded-full">IA</span>
+                <span className="text-[0.625rem] bg-amber-100 text-amber-700 font-semibold px-2 py-0.5 rounded-full">IA</span>
               </div>
               <div className="space-y-3 text-xs text-gray-700 leading-relaxed">
                 {paragrafos.map((p, i) => (
@@ -272,12 +272,12 @@ export default async function InsightsPage({ searchParams }: { searchParams: Pro
                       }`}
                     >
                       <span className="truncate">{h.titulo}</span>
-                      <span className="text-[10px] text-gray-400 flex-shrink-0">até {formatarDataBR(h.periodo_fim)}</span>
+                      <span className="text-[0.625rem] text-gray-400 flex-shrink-0">até {formatarDataBR(h.periodo_fim)}</span>
                     </Link>
                   </li>
                 ))}
               </ul>
-              <p className="text-[10px] text-gray-400 mt-3 leading-relaxed">{explicacao}</p>
+              <p className="text-[0.625rem] text-gray-400 mt-3 leading-relaxed">{explicacao}</p>
             </div>
           </div>
         </div>

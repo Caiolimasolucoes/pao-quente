@@ -13,6 +13,7 @@ import { useDateRange } from '@/contexts/DateRangeContext';
 import { DollarSign, ShoppingBag, TrendingUp, AlertTriangle, CheckCircle, Info, Building2, Target } from 'lucide-react';
 import { MetaGauge } from '@/components/ui/MetaGauge';
 import { createClient } from '@/lib/supabase/client';
+import { buscarTudo } from '@/lib/supabase/buscar-tudo';
 import type { DREMes, Insight } from '@/types';
 
 const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
@@ -117,8 +118,8 @@ export default function DashboardPage() {
   useEffect(() => {
     const supabase = createClient();
     Promise.all([
-      supabase.from('faturamento_diario').select('*').gte('data', `${ano}-01-01`).lte('data', `${ano}-12-31`).order('data'),
-      supabase.from('boletos').select('categoria,sub_categoria,valor,unidade_id,vencimento,status').gte('vencimento', `${ano}-01-01`).lte('vencimento', `${ano}-12-31`),
+      buscarTudo<any>((de, ate) => supabase.from('faturamento_diario').select('*').gte('data', `${ano}-01-01`).lte('data', `${ano}-12-31`).order('data').order('id').range(de, ate)),
+      buscarTudo<any>((de, ate) => supabase.from('boletos').select('categoria,sub_categoria,valor,unidade_id,vencimento,status').gte('vencimento', `${ano}-01-01`).lte('vencimento', `${ano}-12-31`).order('id').range(de, ate)),
     ]).then(([{ data: fat }, { data: bol }]) => {
       setFatDiarioDB(fat || []);
       setBoletosDB(bol || []);
@@ -359,7 +360,7 @@ export default function DashboardPage() {
             <div className="flex items-center justify-between mb-4">
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-gray-900">Destaques do Período</h2>
-                {destaquesIA && <p className="text-[11px] text-gray-400 truncate">{destaquesIA.titulo}</p>}
+                {destaquesIA && <p className="text-[0.6875rem] text-gray-400 truncate">{destaquesIA.titulo}</p>}
               </div>
               <a href="/dashboard/insights" className="text-xs text-amber-700 hover:text-amber-900 font-medium">Ver todos →</a>
             </div>

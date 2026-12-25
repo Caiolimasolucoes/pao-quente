@@ -71,7 +71,7 @@ export function MetaGauge({
   return (
     <div className="flex flex-col items-center" style={{ width: W }}>
       {/* Título — ACIMA do gauge, nunca sobreposto */}
-      <p className="text-[11px] font-semibold text-gray-600 text-center leading-tight mb-2 px-2">
+      <p className="text-[0.6875rem] font-semibold text-gray-600 text-center leading-tight mb-2 px-2">
         {titulo}
       </p>
 
@@ -133,7 +133,7 @@ export function MetaGauge({
         <p className="text-sm font-semibold tabular-nums text-gray-800 leading-tight">
           {fmtValor}
         </p>
-        <p className="text-[10px] text-gray-400 tabular-nums">
+        <p className="text-[0.625rem] text-gray-400 tabular-nums">
           meta: {fmtMeta}
         </p>
       </div>

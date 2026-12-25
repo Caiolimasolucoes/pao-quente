@@ -31,6 +31,12 @@ body {
   font-family: var(--font-sans), Arial, Helvetica, sans-serif;
 }
 
+/* Legendas dos gráficos acompanham o tamanho da letra escolhido no menu */
+.recharts-default-legend,
+.recharts-default-tooltip {
+  font-size: 0.75rem !important;
+}
+
 * {
   box-sizing: border-box;
 }

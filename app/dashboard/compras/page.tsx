@@ -3,7 +3,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import Header from '@/components/layout/Header';
 import Modal from '@/components/ui/Modal';
-import { formatCurrency, formatDate } from '@/lib/utils';
+import { formatCurrency, formatDate, hojeISO } from '@/lib/utils';
 import { Plus, Search, Building2, X, Package, Truck, ChevronRight, Link2, FileText, Pencil, Download } from 'lucide-react';
 import { useUnit } from '@/contexts/UnitContext';
 import { useDateRange } from '@/contexts/DateRangeContext';
@@ -329,7 +329,7 @@ export default function ComprasPage() {
   const [busca, setBusca]                 = useState('');
   const [produtosExtras, setProdutosExtras] = useState<{ nome: string; unidade: string; cat: string }[]>([]);
   const [formUnidade, setFormUnidade]     = useState('1');
-  const [formData, setFormData]           = useState(new Date().toISOString().split('T')[0]);
+  const [formData, setFormData]           = useState(hojeISO());
   const [formCategoria, setFormCategoria] = useState('Mercearia');
   const [formProd, setFormProd]           = useState('');
   const [formForn, setFormForn]           = useState('');
@@ -517,7 +517,7 @@ export default function ComprasPage() {
   function handleOpenEditCompra(compra: any) {
     setEditandoCompra(compra);
     setFormUnidade(compra.unidade_id || '1');
-    setFormData(compra.data || new Date().toISOString().split('T')[0]);
+    setFormData(compra.data || hojeISO());
     setFormCategoria(compra.categoria || 'Mercearia');
     setFormProd(compra.produto || '');
     setFormForn(compra.fornecedor || '');
@@ -642,7 +642,7 @@ export default function ComprasPage() {
                       <td className="px-4 py-3 font-medium text-gray-900">
                         {c.produto}
                         {c.ajuste_automatico && (
-                          <span className="block text-[11px] font-semibold text-red-600" title="Corrigido automaticamente na leitura da foto. Edite a quantidade ou o valor para tirar a marca.">
+                          <span className="block text-[0.6875rem] font-semibold text-red-600" title="Corrigido automaticamente na leitura da foto. Edite a quantidade ou o valor para tirar a marca.">
                             ✎ ajustado: {c.ajuste_automatico}
                           </span>
                         )}
